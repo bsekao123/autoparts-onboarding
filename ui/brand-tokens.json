@@ -1,0 +1,38 @@
+{
+  "source_url": "https://autoparts.com/",
+  "extraction_source": "live",
+  "fallback_reason": null,
+  "extracted_at": "2026-12-10T18:02:53Z",
+  "colors": {
+    "primary": "#ea290f",
+    "accent": "#e5481b",
+    "surface": "#f4f6f9",
+    "ink": "#141e2a",
+    "muted": "#526071",
+    "card": "#ffffff",
+    "border": "#d4dde7"
+  },
+  "typography": {
+    "font_sans": "\"Geist\",\"Geist Fallback\"",
+    "font_mono": "ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,\"Liberation Mono\",\"Courier New\",monospace"
+  },
+  "layout": {
+    "max_width": "1280px",
+    "border_radius": "8px",
+    "header_height": "64px"
+  },
+  "tokens": {
+    "--brand-primary": "#ea290f",
+    "--brand-accent": "#e5481b",
+    "--brand-surface": "#f4f6f9",
+    "--brand-ink": "#141e2a",
+    "--brand-muted": "#526071",
+    "--brand-card": "#ffffff",
+    "--brand-border": "#d4dde7",
+    "--font-sans": "\"Geist\",\"Geist Fallback\"",
+    "--font-mono": "ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,\"Liberation Mono\",\"Courier New\",monospace"
+  },
+  "assets": {
+    "logo": "assets/autoparts-logo.svg"
+  }
+}

@@ -1,0 +1,54 @@
+M3 INDEPENDENT VERIFICATION REPORT
+==================================
+Timestamp: 2026-12-10T20:10:00+02:00
+Verifier: Independent Read-Only Verifier / Adversary
+
+1. UI-CHECK
+-----------
+- `python3 tasks.py ui-check`: PASS (exit 0)
+  Tier 1 (Playwright/live browser): skipped (fallback to Tier 2)
+  UI-CHECK PASSED (Tier 2): ui/index.html, ui/styles.css, ui/app.js, assets, and live checks verified.
+- `python3 scripts/verify_ui.py --ui-dir ui --tokens ui/brand-tokens.json --live --json`: PASS (exit 0)
+  {"passed": true, "checks": {"tier1": "skipped", "live_http_sse": "passed", "html": "passed", "css": "passed", "assets": {"status": "passed", "checked_files": 1}, "js": {"status": "passed", "node_checked": true, "missing_endpoints": []}}, "errors": []}
+
+2. TEST SUITE
+-------------
+- `python3 tasks.py test`: PASS (exit 0)
+  Ran 54 tests in 13.911s — OK.
+
+3. LINT
+-------
+- `python3 tasks.py lint`: PASS (exit 0)
+  LINT PASSED: 0 violations across 42 Python files and .fde/DELTA_LOG.jsonl (Rules 1-6).
+
+4. DOCTOR
+---------
+- `python3 tasks.py doctor`: PASS (exit 0)
+  Python 3.13.5, SQLite 3.46.1, stdout utf-8, DATA_DIR isolated, 8/8 harness files present.
+
+5. HYGIENE & SPIKE CLEANUP
+--------------------------
+- `.fde/tmp/spike-a` and `.fde/tmp/spike-b`: DO NOT EXIST (PASS)
+- `node --check ui/app.js`: exit 0 (PASS)
+- `ui/brand-tokens.json`: valid JSON, 9 `--*` CSS variables, `missing_in_css=[]` (PASS)
+- `ui/assets/autoparts-logo.svg`: valid non-empty SVG (11,853 bytes) (PASS)
+
+6. FROZEN M1/M2 BASELINE INTEGRITY
+----------------------------------
+- `git diff 5cf8861 -- onboarding-pipeline/onboard/store/ ui/api-contract.json connector.schema.json`: 0 bytes (PASS)
+
+7. ADVERSARIAL THIN-CLIENT AUDIT (ui/app.js)
+--------------------------------------------
+- Zero duplicated Gate 1 / Gate 2 / SPC backend rules: PASS
+- `innerHTML` usage: 5 occurrences (L110, L192, L278, L289, L448), `encodeURIComponent(` present, non-`system` operator guard present: PASS
+
+8. LIVE SUBPROCESS END-TO-END PROBE (onboard serve)
+---------------------------------------------------
+- `GET /api/health`: 200 (`sqlite_journal_mode: "wal"`, `schema_user_version: 1`)
+- Static UI serving: `/` (200 text/html), `/styles.css` (200 text/css), `/app.js` (200 text/javascript), `/brand-tokens.json` (200 application/json), `/assets/autoparts-logo.svg` (200 image/svg+xml)
+- XML (`fixtures/samples/class_a_nexpart.xml`): upload 201 -> run 202 -> SSE 200 (`text/event-stream; charset=utf-8`, monotonic `seq_num` [1..13]) -> findings 200 -> receipt 200 (`input_sha256: true`)
+- CSV (`fixtures/hostile/11_spc_and_seeded_defects.csv`): upload 201 -> run 202 -> findings 200 (`spc=1`) -> one-email 200 (`copy_ready: true`) -> publish rejected 422
+- XLSX (`fixtures/hostile/06_multisheet_workbook.xlsx`): upload 201 (`requires_sheet_selection: true`, 3 sheets) -> run without sheet `422 SHEET_SELECTION_REQUIRED` -> run with `selected_sheet` 202 -> SSE 200 (monotonic `seq_num` [1..5])
+- Subprocess terminated cleanly and temp dir removed.
+
+OVERALL VERDICT: PASS (8/8 checks passed, 0 defects)

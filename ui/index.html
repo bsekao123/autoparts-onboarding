@@ -2,117 +2,197 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AutoParts.com Supplier Onboarding</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AutoParts.com Supplier Onboarding Workbench</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <header class="site-header" role="banner">
-    <div class="brand-mark">
-      <div>
-        <h1 class="brand-title">AutoParts.com Supplier Onboarding</h1>
-        <p class="brand-subtitle">Deterministic 6-Stage Catalogue &amp; Fitment Pipeline</p>
-      </div>
+  <header class="topbar">
+    <div class="brand-wrap">
+      <img id="brand-logo" src="./assets/autoparts-logo.svg" alt="AutoParts.com">
+      <span class="brand-title">Supplier Onboarding Workbench</span>
     </div>
-    <nav aria-label="Operations Telemetry Summary" class="mono">
-      <span id="ui-mode-badge">M0 Thin-Client Scaffold</span>
+    <nav class="tabs" aria-label="Workbench Views">
+      <button type="button" class="tab-btn active" data-tab="upload">1. Intake &amp; Preflight</button>
+      <button type="button" class="tab-btn" data-tab="inspector">2. Gate 1/2 &amp; SPC</button>
+      <button type="button" class="tab-btn" data-tab="publish">3. Publish &amp; Receipt</button>
+      <button type="button" class="tab-btn" data-tab="ops">4. Ops Telemetry</button>
     </nav>
+    <div id="health-pill" class="pill pill-muted">API: checking...</div>
   </header>
 
-  <main class="container" role="main">
-    <section id="pipeline-progress" class="panel" aria-labelledby="progress-heading">
-      <h2 id="progress-heading">6-Stage Pipeline Progress (SSE)</h2>
-      <ol class="stage-stepper" id="sse-stage-list">
-        <li class="stage-step" data-stage="intake">
-          <strong>1. Intake</strong>
-          <span class="stage-status">Pending</span>
-        </li>
-        <li class="stage-step" data-stage="map">
-          <strong>2. Map</strong>
-          <span class="stage-status">Pending</span>
-        </li>
-        <li class="stage-step" data-stage="gate1">
-          <strong>3. Gate 1</strong>
-          <span class="stage-status">Pending</span>
-        </li>
-        <li class="stage-step" data-stage="normalise">
-          <strong>4. Normalise</strong>
-          <span class="stage-status">Pending</span>
-        </li>
-        <li class="stage-step" data-stage="gate2">
-          <strong>5. Gate 2</strong>
-          <span class="stage-status">Pending</span>
-        </li>
-        <li class="stage-step" data-stage="publish_hold">
-          <strong>6. Publish / Hold</strong>
-          <span class="stage-status">Pending</span>
-        </li>
-      </ol>
-    </section>
+  <div class="stepper-bar">
+    <ol id="sse-stage-list" class="stage-list">
+      <li data-stage="intake">1. Intake</li>
+      <li data-stage="map">2. Map</li>
+      <li data-stage="gate1">3. Gate 1</li>
+      <li data-stage="normalise">4. Normalise</li>
+      <li data-stage="gate2">5. Gate 2</li>
+      <li data-stage="publish">6. Publish</li>
+    </ol>
+    <div class="summary-strip">
+      <span id="run-summary" class="run-meta">No active run</span>
+      <span id="header-telemetry" class="run-meta telemetry-pill">Mem Hit: — · LLM: — · Bottleneck: —</span>
+    </div>
+  </div>
 
-    <section id="intake-preflight" class="panel" aria-labelledby="intake-heading">
-      <h2 id="intake-heading">Live Upload &amp; Zero-Upload Preflight Zone</h2>
-      <div class="grid-two">
-        <div>
-          <label for="feed-file-input"><strong>Supplier Feed (.csv, .xlsx, .xml, .json)</strong></label>
-          <p class="muted">Streaming upload capped at 50 MB. Multi-tab .xlsx files prompt for sheet selection.</p>
-          <input id="feed-file-input" type="file" accept=".csv,.xlsx,.xml,.json,.txt">
-          <div id="xlsx-sheet-picker" hidden>
-            <label for="xlsx-sheet-select">Workbook Sheet</label>
+  <main class="container">
+    <section id="tab-upload" class="tab-panel active" data-view="upload">
+      <div class="grid-2">
+        <article class="card">
+          <h2>Supplier Feed Intake</h2>
+          <label for="preset-select">Supplier &amp; Connector Class</label>
+          <select id="preset-select">
+            <option value="sup_nexpart_midwest|conn_class_a_nexpart">Class A — Nexpart XML (sup_nexpart_midwest)</option>
+            <option value="sup_apex_erp_national|conn_class_b_erp">Class B — Major ERP (sup_apex_erp_national)</option>
+            <option value="sup_velocity_custom_api|conn_class_c_rest_api">Class C — Custom API (sup_velocity_custom_api)</option>
+            <option value="sup_heritage_flatfile|conn_class_d_legacy_flat">Class D — Legacy Flat File (sup_heritage_flatfile)</option>
+            <option value="sup_independent_garage_xlsx|conn_class_e_spreadsheet">Class E — Independent Spreadsheet (sup_independent_garage_xlsx)</option>
+          </select>
+          <div id="dropzone" class="dropzone" tabindex="0">
+            <p>Drop supplier feed here (<code>.csv, .xlsx, .xml, .json, .txt</code>, max 50 MB)</p>
+            <input id="file-input" type="file" accept=".csv,.xlsx,.xml,.json,.txt">
+          </div>
+          <div id="upload-status" class="status-box" role="status" aria-live="polite"></div>
+          <div id="sheet-picker" class="hidden">
+            <label for="xlsx-sheet-select">Select Excel Sheet (.xlsx)</label>
             <select id="xlsx-sheet-select"></select>
           </div>
-          <div id="mapping-confirmation-panel" hidden>
-            <p class="muted">Unseen headers detected (max 5 masked sample rows shown for confirmation).</p>
+          <div class="actions">
+            <button id="btn-start-run" type="button" class="btn-primary" disabled>Start Onboarding Run</button>
+            <a id="link-class-e-template" href="/api/templates/class-e" download class="btn-secondary">Download Class-E Template</a>
+            <button id="btn-download-template" type="button" class="btn-secondary">Fetch Template via API</button>
           </div>
-        </div>
-        <div>
-          <h3>Zero-Upload Client-Side Preflight</h3>
-          <p class="muted">Low-tech suppliers can pre-check files locally or download the Class-E spreadsheet template.</p>
-          <button type="button" class="btn btn-secondary" id="preflight-mode-btn">Run Zero-Upload Preflight</button>
-          <button type="button" class="btn btn-secondary" id="download-class-e-btn">Download Class-E Template</button>
-        </div>
+        </article>
+
+        <article class="card">
+          <h2>Zero-Upload Client-Side Preflight</h2>
+          <p class="muted"><strong>Local browser preview only — zero files uploaded.</strong> Inspect file size (&le;50 MB), UTF-8 BOM, XLSX PK zip vs XML vs delimited header preview in browser memory.</p>
+          <input id="preflight-input" type="file" accept=".csv,.tsv,.xml,.json,.txt,.xlsx">
+          <pre id="preflight-out" class="code-box">Local browser preview only — zero files uploaded. Select a local file for instant client-side preflight...</pre>
+        </article>
       </div>
     </section>
 
-    <section id="gate-inspector" class="panel" aria-labelledby="inspector-heading">
-      <h2 id="inspector-heading">Gate 1 / Gate 2 Defect &amp; SPC Anomaly Inspector</h2>
-      <div class="grid-two">
-        <div>
-          <h3>ACES / PIES Fitment Coverage</h3>
-          <p class="muted">ACES Fitment Coverage: <strong id="aces-coverage-value">--%</strong></p>
-          <p class="muted">PIES Spec Completeness: <strong id="pies-coverage-value">--%</strong></p>
+    <section id="tab-inspector" class="tab-panel" data-view="inspector">
+      <div id="mapping-panel" class="card hidden">
+        <h2>Human Mapping Confirmation Required</h2>
+        <div class="row-inline">
+          <label for="map-approved-by">Approved By (non-system operator)
+            <input id="map-approved-by" type="text" value="fde.operator" placeholder="e.g. jane.doe">
+          </label>
+          <button id="btn-confirm-maps" type="button" class="btn-primary">Confirm Mappings</button>
         </div>
-        <div>
-          <h3>Signal Legend &amp; One-Email Diagnostic</h3>
-          <p>
-            <span class="badge badge-error">Schema / Gate Error</span>
-            <span class="badge badge-spc">SPC Statistical Anomaly</span>
-          </p>
-          <button type="button" class="btn btn-primary" id="copy-one-email-btn">
-            Copy One-Email Supplier Diagnostic
-          </button>
-        </div>
+        <div id="map-status" class="status-box" role="status" aria-live="polite"></div>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Raw Header</th>
+              <th>Proposed Canonical Field</th>
+              <th>Conf.</th>
+              <th>Source</th>
+              <th>Masked Samples (&le;5)</th>
+            </tr>
+          </thead>
+          <tbody id="mapping-tbody"></tbody>
+        </table>
       </div>
-      <div id="gate-findings-table" class="muted">
-        No active run loaded. Upload a feed or trigger a CLI run to inspect line-level findings.
+
+      <div class="grid-2">
+        <article class="card">
+          <h2>ACES / PIES Fitment Coverage</h2>
+          <div class="meter-row">
+            <span>ACES Fitment</span>
+            <progress id="aces-meter" max="100" value="0"></progress>
+            <strong id="aces-pct">0%</strong>
+          </div>
+          <div class="meter-row">
+            <span>PIES Completeness</span>
+            <progress id="pies-meter" max="100" value="0"></progress>
+            <strong id="pies-pct">0%</strong>
+          </div>
+          <div id="gate2-callout" class="callout">Run Gate 2 to inspect ACES/PIES fitment coverage.</div>
+        </article>
+
+        <article class="card">
+          <h2>SPC Anomaly Badges</h2>
+          <div id="spc-badges" class="badge-strip"><span class="muted">No SPC anomalies detected.</span></div>
+          <h3>One-Email Supplier Diagnostic</h3>
+          <div class="actions">
+            <button id="btn-copy-email" type="button" class="btn-primary">Copy One-Email Supplier Diagnostic</button>
+            <span id="copy-status" class="muted"></span>
+          </div>
+          <pre id="one-email-box" class="code-box">Run Gate 1 &amp; Gate 2 to generate diagnostic...</pre>
+        </article>
+      </div>
+
+      <article class="card">
+        <h2>Gate 1 &amp; Gate 2 Line-Level Findings</h2>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Gate</th>
+              <th>Line</th>
+              <th>SKU</th>
+              <th>Check ID</th>
+              <th>Severity</th>
+              <th>Category</th>
+              <th>Message</th>
+              <th>Count / Cap</th>
+            </tr>
+          </thead>
+          <tbody id="findings-tbody"></tbody>
+        </table>
+      </article>
+    </section>
+
+    <section id="tab-publish" class="tab-panel" data-view="publish">
+      <div class="grid-2">
+        <article class="card">
+          <h2>Two-Key Publish &amp; Hold</h2>
+          <label for="pub-approved-by">Human Operator (approved_by, non-system)
+            <input id="pub-approved-by" type="text" value="fde.operator" placeholder="e.g. jane.doe">
+          </label>
+          <label for="pub-reason">Hold / Rollback Reason
+            <input id="pub-reason" type="text" placeholder="Optional for publish/rollback; required for hold">
+          </label>
+          <div class="actions">
+            <button id="btn-publish" type="button" class="btn-primary">Approve &amp; Publish</button>
+            <button id="btn-hold" type="button" class="btn-warn">Hold Run</button>
+            <button id="btn-download-receipt" type="button" class="btn-secondary">Download Receipt JSON</button>
+            <button id="btn-rollback" type="button" class="btn-danger" disabled>Rollback Snapshot</button>
+          </div>
+          <div id="publish-status" class="status-box" role="status" aria-live="polite"></div>
+        </article>
+
+        <article class="card">
+          <h2>Forensic Audit Receipt</h2>
+          <pre id="receipt-box" class="code-box">No receipt loaded yet.</pre>
+        </article>
       </div>
     </section>
 
-    <section id="forensic-receipt" class="panel" aria-labelledby="receipt-heading">
-      <h2 id="receipt-heading">Forensic Audit Receipt &amp; Snapshot Rollback</h2>
-      <p class="mono muted">
-        input_sha256: <span id="receipt-sha256">--</span> |
-        config_version: <span id="receipt-config-version">--</span> |
-        snapshot_id: <span id="receipt-snapshot-id">--</span>
-      </p>
-      <div>
-        <button type="button" class="btn btn-primary" id="approve-publish-btn" disabled>Approve &amp; Publish</button>
-        <button type="button" class="btn btn-secondary" id="hold-run-btn" disabled>Hold Run</button>
-        <button type="button" class="btn btn-secondary" id="rollback-snapshot-btn" disabled>Rollback Snapshot</button>
+    <section id="tab-ops" class="tab-panel" data-view="ops">
+      <div class="actions">
+        <button id="btn-refresh-ops" type="button" class="btn-secondary">Refresh Ops Telemetry</button>
+      </div>
+      <div class="grid-3">
+        <article class="card">
+          <h2>KPI Metrics</h2>
+          <div id="ops-metrics-box" class="kv-list"></div>
+        </article>
+        <article class="card">
+          <h2>WIP Queue</h2>
+          <div id="ops-queue-box" class="kv-list"></div>
+        </article>
+        <article class="card">
+          <h2>Active Bottlenecks</h2>
+          <div id="ops-bottlenecks-box" class="kv-list"></div>
+        </article>
       </div>
     </section>
   </main>
 
-  <script src="./app.js" defer></script>
+  <script src="./app.js"></script>
 </body>
 </html>

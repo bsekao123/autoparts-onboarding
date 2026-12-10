@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "SessionStart": {
+      "command": "python3 scripts/inject_lessons.py"
+    },
+    "Stop": {
+      "command": "python3 tasks.py lint && python3 tasks.py doctor",
+      "max_attempts": 3
+    }
+  }
+}

@@ -1,0 +1,27 @@
+# Live data, blobs, staging & scratch outputs (Sync-Isolated)
+DATA_DIR/
+uploads/
+staging/
+out/
+.fde/tmp/
+
+# Secrets & environment files
+.env
+.env.*
+
+# SQLite databases & WAL sidecars
+*.db
+*.db-wal
+*.db-shm
+
+# Content-addressed raw supplier blobs
+*.blob
+
+# Python / Test / Runtime artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+node_modules/

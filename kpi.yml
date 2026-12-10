@@ -1,0 +1,56 @@
+# AutoParts.com Supplier Onboarding KPIs & Goodhart Guards
+status: proposed
+version: "1.0"
+owner: Onboarding Engineering (AutoParts.com)
+
+metrics:
+  mapping_memory_hit_rate:
+    description: Fraction of column mappings resolved deterministically from mapping_memory and brand_aliases without LLM invocation.
+    unit: ratio
+    target: ">= 0.90"
+    floor: ">= 0.80"
+
+  llm_calls_per_onboarding:
+    description: Number of LLM mapper calls invoked per supplier onboarding run (must be 0 on known platforms/headers).
+    unit: count
+    target: 0
+    max_allowed_unseen: 1
+
+  first_pass_defect_catch_rate:
+    description: Fraction of structural (Gate 1) and canonical/fitment (Gate 2) defects surfaced together on the very first uploaded file (One-Email Rule).
+    unit: ratio
+    target: "1.00"
+
+  custom_code_ratio:
+    description: Fraction of supplier onboardings requiring bespoke Python code instead of declarative YAML connectors (Rule-of-Three enforced).
+    unit: ratio
+    target: "0.00"
+
+  aces_fitment_coverage_pct:
+    description: Percentage of normalized supplier SKUs carrying valid ACES Year/Make/Model/Engine fitment before live promotion.
+    unit: percent
+    target: ">= 95.0"
+
+  median_time_to_live_hours:
+    description: Median elapsed hours from initial supplier feed intake to verified SinkInterface promote().
+    unit: hours
+    target: "<= 24.0"
+
+  wip_limit_per_operator:
+    description: Maximum concurrent active supplier onboardings per operator enforced by onboard queue.
+    unit: count
+    target: "<= 8"
+
+goodhart_guards:
+  - id: GG-01
+    rule: forbid_generic_fitment_padding
+    description: Never inflate aces_fitment_coverage_pct by assigning generic/universal fitment ("All Makes/Models") to vehicle-specific parts.
+  - id: GG-02
+    rule: forbid_critical_gate_waivers
+    description: Never allow human approval or policy profiles to waive Gate 1/2 CRITICAL blocks (negative qty, zero/negative price, duplicate SKU, mojibake).
+  - id: GG-03
+    rule: forbid_hiding_freshness_unverifiable
+    description: Never suppress or coerce freshness.unverifiable warnings into PASS when a supplier feed lacks a verifiable timestamp.
+  - id: GG-04
+    rule: forbid_raw_feed_llm_leakage
+    description: Never trade llm_calls_per_onboarding or mapping_memory_hit_rate targets for passing unmasked rows or >5 sample rows to an LLM.

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "onboard"
+version = "0.1.0"
+description = "AutoParts.com deterministic supplier onboarding pipeline and thin web app"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+xlsx = ["openpyxl>=3.1"]
+server = ["fastapi>=0.110", "uvicorn>=0.29", "python-multipart>=0.0.9"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+onboard = "onboard.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["onboard*"]

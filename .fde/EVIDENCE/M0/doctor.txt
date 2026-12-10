@@ -1,0 +1,69 @@
+=== TIMESTAMP ===
+2026-12-10T16:47:36Z
+
+=== COMMAND: python3 tasks.py doctor ===
+Python: /usr/bin/python3 (3.13.5)
+SQLite: 3.46.1
+Stdout encoding: utf-8
+DATA_DIR: /home/bsekao/autoparts-onboarding/DATA_DIR
+Workspace write check: OK
+Runtime & optional adapters:
+  node: /usr/local/bin/node
+  npm: /usr/local/bin/npm
+  chromium/google-chrome: /usr/bin/chromium
+  pytest: not installed (optional)
+  playwright: not installed (optional)
+  openpyxl: not installed (optional)
+  fastapi: not installed (optional)
+  uvicorn: not installed (optional)
+Harness files: all 8 required paths present
+DOCTOR PASSED: environment, SQLite STRICT, UTF-8, and DATA_DIR isolation verified.
+EXIT_CODE=0
+
+=== COMMAND: python3 tasks.py lint ===
+LINT PASSED: 0 violations across 12 Python files and .fde/DELTA_LOG.jsonl (Rules 1-6).
+EXIT_CODE=0
+
+=== COMMAND: python3 tasks.py ui-check ===
+Tier 1 (Playwright/live browser): skipped (fallback to Tier 2)
+UI-CHECK PASSED (Tier 2): ui/index.html, ui/styles.css, and brand tokens verified.
+EXIT_CODE=0
+
+=== COMMAND: python3 scripts/inject_lessons.py ===
+=== Recent Engineering Lessons (Top 5) ===
+
+--- 2026-12-10-m0-baseline-guardrails.md ---
+# M0 Baseline Guardrails (2026-12-10)
+
+- **Never open `.yaml` or `.yml` files without `encoding="utf-8-sig"` and `.lstrip("\ufeff")` stripping when parsing configs or lessons.**  
+  Supplier and Windows-authored YAML files frequently carry a UTF-8 BOM (`\xef\xbb\xbf`) that breaks naive YAML parsers and causes silent key-lookup failures.
+
+- **Never define SQLite tables without `STRICT` or open `onboard.db` without `PRAGMA journal_mode=WAL;`, `PRAGMA busy_timeout=5000;`, and `PRAGMA foreign_keys=ON;`.**  
+  Non-strict SQLite tables allow silent type-affinity coercion bugs, while missing WAL/busy-timeout settings cause `database is locked` failures under concurrent Web UI and CLI runs.
+
+- **Never place `DATA_DIR` (`onboard.db`, `uploads/`, `staging/`) inside a desktop cloud-synced folder (OneDrive, Google Drive, Dropbox, iCloud, Box Sync).**  
+  Desktop sync daemons lock and conflict on `.db-wal` and `.db-shm` sidecar files, corrupting active SQLite transactions.
+
+- **Never pass raw supplier feeds or more than 5 masked sample rows to an LLM mapping helper.**  
+  Restricting LLM context to column headers and at most 5 masked sample rows prevents PII/pricing leakage and keeps onboarding deterministic and low-cost.
+EXIT_CODE=0
+
+=== COMMAND: PYTHONPATH=onboarding-pipeline python3 -m onboard --help ===
+usage: onboard [-h] [--version] COMMAND ...
+
+AutoParts.com supplier onboarding pipeline CLI (M0 scaffold).
+
+positional arguments:
+  COMMAND
+    serve       Start the thin Web UI HTTP/SSE server.
+    run         Run the 6-stage deterministic pipeline on a feed.
+    metrics     Display onboarding KPIs and mapping_memory hit rate.
+    queue       Display supplier WIP queue and stage limits.
+    bottleneck  Rank active cohort bottlenecks by volume * wait_time.
+    gc          Prune old staging artifacts while keeping recent runs.
+    explain     Explain a gate check, ADR, or domain rule.
+
+options:
+  -h, --help    show this help message and exit
+  --version     show program's version number and exit
+EXIT_CODE=0

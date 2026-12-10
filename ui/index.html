@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AutoParts.com Supplier Onboarding</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="site-header" role="banner">
+    <div class="brand-mark">
+      <div>
+        <h1 class="brand-title">AutoParts.com Supplier Onboarding</h1>
+        <p class="brand-subtitle">Deterministic 6-Stage Catalogue &amp; Fitment Pipeline</p>
+      </div>
+    </div>
+    <nav aria-label="Operations Telemetry Summary" class="mono">
+      <span id="ui-mode-badge">M0 Thin-Client Scaffold</span>
+    </nav>
+  </header>
+
+  <main class="container" role="main">
+    <section id="pipeline-progress" class="panel" aria-labelledby="progress-heading">
+      <h2 id="progress-heading">6-Stage Pipeline Progress (SSE)</h2>
+      <ol class="stage-stepper" id="sse-stage-list">
+        <li class="stage-step" data-stage="intake">
+          <strong>1. Intake</strong>
+          <span class="stage-status">Pending</span>
+        </li>
+        <li class="stage-step" data-stage="map">
+          <strong>2. Map</strong>
+          <span class="stage-status">Pending</span>
+        </li>
+        <li class="stage-step" data-stage="gate1">
+          <strong>3. Gate 1</strong>
+          <span class="stage-status">Pending</span>
+        </li>
+        <li class="stage-step" data-stage="normalise">
+          <strong>4. Normalise</strong>
+          <span class="stage-status">Pending</span>
+        </li>
+        <li class="stage-step" data-stage="gate2">
+          <strong>5. Gate 2</strong>
+          <span class="stage-status">Pending</span>
+        </li>
+        <li class="stage-step" data-stage="publish_hold">
+          <strong>6. Publish / Hold</strong>
+          <span class="stage-status">Pending</span>
+        </li>
+      </ol>
+    </section>
+
+    <section id="intake-preflight" class="panel" aria-labelledby="intake-heading">
+      <h2 id="intake-heading">Live Upload &amp; Zero-Upload Preflight Zone</h2>
+      <div class="grid-two">
+        <div>
+          <label for="feed-file-input"><strong>Supplier Feed (.csv, .xlsx, .xml, .json)</strong></label>
+          <p class="muted">Streaming upload capped at 50 MB. Multi-tab .xlsx files prompt for sheet selection.</p>
+          <input id="feed-file-input" type="file" accept=".csv,.xlsx,.xml,.json,.txt">
+          <div id="xlsx-sheet-picker" hidden>
+            <label for="xlsx-sheet-select">Workbook Sheet</label>
+            <select id="xlsx-sheet-select"></select>
+          </div>
+          <div id="mapping-confirmation-panel" hidden>
+            <p class="muted">Unseen headers detected (max 5 masked sample rows shown for confirmation).</p>
+          </div>
+        </div>
+        <div>
+          <h3>Zero-Upload Client-Side Preflight</h3>
+          <p class="muted">Low-tech suppliers can pre-check files locally or download the Class-E spreadsheet template.</p>
+          <button type="button" class="btn btn-secondary" id="preflight-mode-btn">Run Zero-Upload Preflight</button>
+          <button type="button" class="btn btn-secondary" id="download-class-e-btn">Download Class-E Template</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="gate-inspector" class="panel" aria-labelledby="inspector-heading">
+      <h2 id="inspector-heading">Gate 1 / Gate 2 Defect &amp; SPC Anomaly Inspector</h2>
+      <div class="grid-two">
+        <div>
+          <h3>ACES / PIES Fitment Coverage</h3>
+          <p class="muted">ACES Fitment Coverage: <strong id="aces-coverage-value">--%</strong></p>
+          <p class="muted">PIES Spec Completeness: <strong id="pies-coverage-value">--%</strong></p>
+        </div>
+        <div>
+          <h3>Signal Legend &amp; One-Email Diagnostic</h3>
+          <p>
+            <span class="badge badge-error">Schema / Gate Error</span>
+            <span class="badge badge-spc">SPC Statistical Anomaly</span>
+          </p>
+          <button type="button" class="btn btn-primary" id="copy-one-email-btn">
+            Copy One-Email Supplier Diagnostic
+          </button>
+        </div>
+      </div>
+      <div id="gate-findings-table" class="muted">
+        No active run loaded. Upload a feed or trigger a CLI run to inspect line-level findings.
+      </div>
+    </section>
+
+    <section id="forensic-receipt" class="panel" aria-labelledby="receipt-heading">
+      <h2 id="receipt-heading">Forensic Audit Receipt &amp; Snapshot Rollback</h2>
+      <p class="mono muted">
+        input_sha256: <span id="receipt-sha256">--</span> |
+        config_version: <span id="receipt-config-version">--</span> |
+        snapshot_id: <span id="receipt-snapshot-id">--</span>
+      </p>
+      <div>
+        <button type="button" class="btn btn-primary" id="approve-publish-btn" disabled>Approve &amp; Publish</button>
+        <button type="button" class="btn btn-secondary" id="hold-run-btn" disabled>Hold Run</button>
+        <button type="button" class="btn btn-secondary" id="rollback-snapshot-btn" disabled>Rollback Snapshot</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

@@ -153,6 +153,7 @@ def evaluate_gate1(
 
     max_blank_brand_pct = float(gate1_cfg.get("max_blank_brand_pct", 5.0))
     freshness_mode = str(gate1_cfg.get("freshness_mode", "warn_unverifiable")).strip().lower()
+    cadence_hours = float(transport_cfg.get("cadence_hours", 0.0) or 0.0)
     stale_after_hours = float(transport_cfg.get("stale_after_hours", 24.0))
 
     findings: list[dict[str, Any]] = []
@@ -179,7 +180,7 @@ def evaluate_gate1(
                 findings.append(
                     _make_finding(
                         check_id="gate1.encoding_mojibake",
-                        severity="CRITICAL",
+                        severity="WARNING",
                         category="encoding",
                         line_number=line_int,
                         column_name=None,
@@ -205,7 +206,7 @@ def evaluate_gate1(
                     findings.append(
                         _make_finding(
                             check_id="gate1.encoding_mojibake",
-                            severity="CRITICAL",
+                            severity="WARNING",
                             category="encoding",
                             line_number=line_no,
                             column_name=str(key),
@@ -285,26 +286,29 @@ def evaluate_gate1(
     if blank_brand_rows and len(mapped_rows) > 0:
         blank_pct = (len(blank_brand_rows) / float(len(mapped_rows))) * 100.0
         blank_sev = "CRITICAL" if blank_pct > max_blank_brand_pct else "WARNING"
-        for line_no, sku in blank_brand_rows:
-            findings.append(
-                _make_finding(
-                    check_id="gate1.blank_brand",
-                    severity=blank_sev,
-                    category="schema",
-                    line_number=line_no,
-                    column_name="brand",
-                    sku=sku,
-                    message=(
-                        f"Blank brand at line {line_no} "
-                        f"({blank_pct:.2f}% blank vs max {max_blank_brand_pct:.2f}%)."
-                    ),
-                    sample_value="",
-                    details={
-                        "blank_brand_pct": round(blank_pct, 2),
-                        "max_blank_brand_pct": max_blank_brand_pct,
-                    },
-                )
+        affected_lines = [ln for ln, _ in blank_brand_rows]
+        lines_str = ", ".join(f"L{ln}" for ln in affected_lines)
+        findings.append(
+            _make_finding(
+                check_id="gate1.blank_brand",
+                severity=blank_sev,
+                category="schema",
+                line_number=affected_lines[0],
+                column_name="brand",
+                sku=blank_brand_rows[0][1],
+                message=(
+                    f"Blank brands on lines {lines_str} "
+                    f"({blank_pct:.2f}% blank vs max {max_blank_brand_pct:.2f}%)."
+                ),
+                sample_value="",
+                details={
+                    "blank_brand_pct": round(blank_pct, 2),
+                    "max_blank_brand_pct": max_blank_brand_pct,
+                    "blank_row_count": len(blank_brand_rows),
+                    "affected_lines": affected_lines,
+                },
             )
+        )
 
     if len(mapped_rows) > 0:
         eval_dt = _parse_iso_datetime(evaluated_at)
@@ -345,6 +349,30 @@ def evaluate_gate1(
                         details={
                             "age_hours": round(age_hours, 2),
                             "stale_after_hours": stale_after_hours,
+                        },
+                    )
+                )
+            elif (
+                bool(gate1_cfg.get("warn_on_cadence_overdue", False))
+                and cadence_hours > 0.0
+                and age_hours > cadence_hours
+            ):
+                findings.append(
+                    _make_finding(
+                        check_id="gate1.cadence_overdue",
+                        severity="WARNING",
+                        category="freshness",
+                        line_number=1,
+                        column_name="feed_timestamp",
+                        sku=None,
+                        message=(
+                            f"Feed age {age_hours:.2f}h exceeds cadence_hours "
+                            f"({cadence_hours:.2f}h)."
+                        ),
+                        sample_value=newest_ts.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        details={
+                            "age_hours": round(age_hours, 2),
+                            "cadence_hours": cadence_hours,
                         },
                     )
                 )

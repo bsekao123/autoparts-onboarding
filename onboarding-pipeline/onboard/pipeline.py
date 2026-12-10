@@ -23,6 +23,7 @@ from onboard.normalize import (
     normalize_header,
     normalize_rows,
     resolve_headers,
+    suggest_nearest_connector_diff,
 )
 from onboard.store import (
     FileSink,
@@ -157,8 +158,8 @@ def _load_previous_run_stats(
         """
         SELECT run_id, finished_at
         FROM pipeline_runs
-        WHERE supplier_id = ? AND run_id != ? AND status IN ('COMPLETED', 'PUBLISHED', 'HELD')
-        ORDER BY started_at DESC, run_id DESC
+        WHERE supplier_id = ? AND run_id != ? AND status = 'PUBLISHED'
+        ORDER BY started_at DESC, rowid DESC
         LIMIT 1;
         """,
         (supplier_id, current_run_id),
@@ -172,7 +173,10 @@ def _load_previous_run_stats(
     ).fetchall()
     if not rows:
         return None
+    total_skus = len(rows)
     total_qoh = sum(int(r["qoh"]) for r in rows)
+    nonzero_qty_skus = sum(1 for r in rows if int(r["qoh"]) > 0)
+    nonzero_qty_pct = round((nonzero_qty_skus / float(total_skus)) * 100.0, 4) if total_skus else 0.0
     prices = [float(r["unit_price"]) for r in rows if float(r["unit_price"]) > 0.0]
     median_price = 0.0
     if prices:
@@ -184,8 +188,11 @@ def _load_previous_run_stats(
             else (s_prices[mid - 1] + s_prices[mid]) / 2.0
         )
     return {
-        "sku_count": len(rows),
+        "total_skus": total_skus,
+        "sku_count": total_skus,
         "total_qoh": total_qoh,
+        "nonzero_qty_skus": nonzero_qty_skus,
+        "nonzero_qty_pct": nonzero_qty_pct,
         "median_price": median_price,
     }
 
@@ -567,6 +574,11 @@ def run_pipeline(
     )
 
     if mapping_res.requires_confirmation:
+        nearest_diff = suggest_nearest_connector_diff(
+            parsed.headers,
+            detected_format=parsed.sniff.detected_format,
+            sample_rows=parsed.rows,
+        )
         append_stage_event(
             conn,
             rid,
@@ -578,6 +590,7 @@ def run_pipeline(
                 "resolved_map": mapping_res.resolved_map,
                 "total_headers": mapping_res.total_headers,
                 "mapping_memory_hits": mapping_res.mapping_memory_hits,
+                "nearest_connector_diff": nearest_diff,
             },
             now_iso=now_iso,
         )
@@ -602,6 +615,7 @@ def run_pipeline(
             "input_bytes": effective_bytes,
             "unseen_headers": mapping_res.unseen_proposals,
             "resolved_map": mapping_res.resolved_map,
+            "nearest_connector_diff": nearest_diff,
             "report_text": "",
         }
 

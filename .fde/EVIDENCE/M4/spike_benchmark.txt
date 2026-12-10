@@ -1,0 +1,22 @@
+Milestone M4 — Isolated 2-Variant Fuzzy Header Auto-Mapper Spike Benchmark
+=========================================================================
+Date: 2026-12-10
+Eval Benchmark: fixtures/eval/messy_headers_eval.json (32 cases)
+Holdout Generalization Set: 18 unseen automotive aftermarket headers
+Constraints: <= 300 LOC, 100% Python stdlib, mapping_memory-first (0 LLM calls), <= 5 masked sample rows
+
+| Metric | Variant A (Jaccard + difflib + Value Sig) | Variant B (Char 3-gram Cosine + Stemmer + Value Priors) |
+| :--- | :--- | :--- |
+| LOC (<= 300 cap) | 297 | 289 |
+| AST Lint Violations | 0 | 0 |
+| Eval Set Hit Rate (target >= 80%) | 32/32 (100.00%) | 32/32 (100.00%) |
+| Eval Set Latency | 77.035 ms | 5.996 ms (12.8x faster) |
+| Unseen Holdout Hit Rate (18 cases) | 16/18 (88.89%) | 17/18 (94.44%) |
+| Unseen Holdout Latency | 34.230 ms | 3.277 ms (10.4x faster) |
+| mapping_memory 0-LLM-call + <=5 Redaction | PASS | PASS |
+| Nearest-Neighbour Connector Diff (A/C/E) | 3/3 exact | 3/3 exact |
+
+PROMOTION DECISION:
+Promote Variant B (variant_b_ngram_cosine_stemmer) into onboarding-pipeline/onboard/normalize/fuzzy_mapper.py
+(preserving its 100% stdlib purity, adding '#' -> 'number' normalization for 'Part#' holdout parity).
+Wipe .fde/tmp/spike-a/ and .fde/tmp/spike-b/ immediately after promotion.

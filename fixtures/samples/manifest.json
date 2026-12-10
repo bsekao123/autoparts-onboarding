@@ -1,0 +1,44 @@
+{
+  "schema_version": "1.0",
+  "samples": [
+    {
+      "supplier_class": "A",
+      "filename": "class_a_nexpart.xml",
+      "byte_size": 1981,
+      "sha256": "b7acd3b41f0a7476b34542c15ddca01132ddd8420f7c42d1a9b7ccd279d99c64"
+    },
+    {
+      "supplier_class": "B",
+      "filename": "class_b_erp.csv",
+      "byte_size": 800,
+      "sha256": "d422aebb18a003d54fc6e046e9053dec4ddb0df015b15e25f25a5a530da387f1"
+    },
+    {
+      "supplier_class": "C",
+      "filename": "class_c_rest_api.json",
+      "byte_size": 1541,
+      "sha256": "fdb78b3ba91efc3cb87f6f0bec0266035bbb20420e223d516b9230dabb4a942e"
+    },
+    {
+      "supplier_class": "D",
+      "filename": "class_d_legacy_flat.txt",
+      "byte_size": 2095,
+      "sha256": "2022eff73131b708b00735c135a6c1c3a98a27bf8a523b1dc8a432fb83f27c63",
+      "seeded_defects": {
+        "L7": "negative_qoh (-5)",
+        "L11": "cp1252_mojibake_0x92",
+        "L13": "zero_unit_price (0.00)",
+        "L18": "blank_brand",
+        "L22": "blank_brand",
+        "L24": "price_outlier_10x (999.00)",
+        "L26": "duplicate_brand_sku (CARDONE 00101-A repeats L2)"
+      }
+    },
+    {
+      "supplier_class": "E",
+      "filename": "class_e_spreadsheet.xlsx",
+      "byte_size": 2955,
+      "sha256": "ee0b8250387fc3a3a15ca73f6238b4fb216e5910414799f92f7ccac8654e87dc"
+    }
+  ]
+}

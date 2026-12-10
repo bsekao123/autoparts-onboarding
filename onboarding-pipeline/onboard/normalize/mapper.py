@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from onboard.normalize.fuzzy_mapper import propose_fuzzy_header
 from onboard.normalize.transforms import CANONICAL_FIELDS, normalize_header, strip_bom
 from onboard.store.db import lookup_mapping_memory
 
@@ -279,17 +280,8 @@ def resolve_headers(
             continue
 
         # 4. Unseen header proposal with <= 5 masked sample rows
-        proposed, conf = propose_header_heuristic(raw_header)
         samples = collect_masked_samples(rows, raw_header, max_sample_rows=5)
-        unseen_proposals.append(
-            {
-                "raw_header": raw_header,
-                "proposed_field": proposed,
-                "confidence": conf,
-                "source": "alias_heuristic" if proposed else "unmapped",
-                "masked_samples": samples,
-            }
-        )
+        unseen_proposals.append(propose_fuzzy_header(raw_header, samples[:5]))
 
     require_confirm = bool(mapping_config.get("require_human_confirmation_on_unseen", True))
     requires_confirmation = bool(unseen_proposals) and require_confirm

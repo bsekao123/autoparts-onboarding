@@ -8,6 +8,12 @@ and deterministic header mapping + mapping_memory lookup.
 from __future__ import annotations
 
 from onboard.normalize.canonical import normalize_rows
+from onboard.normalize.fuzzy_mapper import (
+    benchmark_eval_set,
+    propose_fuzzy_header,
+    resolve_with_memory_and_fuzzy,
+    suggest_nearest_connector_diff,
+)
 from onboard.normalize.mapper import (
     MAX_MASKED_SAMPLE_ROWS,
     MappingResult,
@@ -36,6 +42,7 @@ __all__ = [
     "NAMED_TRANSFORMS",
     "MappingResult",
     "apply_mapping_to_rows",
+    "benchmark_eval_set",
     "coerce_int_qty",
     "collect_masked_samples",
     "compute_atp_buffer",
@@ -45,8 +52,11 @@ __all__ = [
     "normalize_header",
     "normalize_rows",
     "parse_decimal_price",
+    "propose_fuzzy_header",
     "propose_header_heuristic",
     "resolve_headers",
+    "resolve_with_memory_and_fuzzy",
     "strip_bom",
+    "suggest_nearest_connector_diff",
     "trim_whitespace",
 ]

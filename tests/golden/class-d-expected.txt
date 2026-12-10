@@ -1,0 +1,94 @@
+AUTOPARTS.COM ONBOARDING REPORT
+============================================================
+run_id: run-conn_class_d_legacy_flat-2022eff73131
+supplier_id: sup_heritage_flatfile
+connector_id: conn_class_d_legacy_flat
+supplier_class: D
+config_version: 1.0.0
+input_filename: class_d_legacy_flat.txt
+input_sha256: 2022eff73131b708b00735c135a6c1c3a98a27bf8a523b1dc8a432fb83f27c63
+input_bytes: 2095
+detected_format: flat_file
+detected_encoding: cp1252
+evaluated_at: 2026-12-10T12:00:00Z
+verdict: BLOCK
+status: HELD
+
+STAGE SUMMARY
+------------------------------------------------------------
+1. intake: completed (clock=system)
+2. map: completed (clock=system)
+3. gate1: completed (clock=system)
+4. normalise: completed (clock=system)
+5. gate2: completed (clock=system)
+6. publish: held (clock=supplier)
+
+MAPPING TELEMETRY
+------------------------------------------------------------
+total_headers: 8
+resolved_headers: 8
+mapping_memory_hits: 0
+mapping_memory_hit_rate: 0.00%
+llm_calls: 0
+unseen_headers: 0
+
+GATE 1 SUMMARY
+------------------------------------------------------------
+verdict: BLOCK
+critical_count: 4
+warning_count: 2
+spc_anomaly_count: 1
+- [CRITICAL] gate1.blank_brand (L18): Blank brands on lines L18, L22 (8.00% blank vs max 5.00%).
+- [CRITICAL] gate1.duplicate_sku (L26): Duplicate SKU CARDONE:00101-A at line 26 (first seen at line 2).
+- [WARNING] gate1.encoding_mojibake (L11): Encoding mojibake detected at line 11.
+- [CRITICAL] gate1.negative_qty (L7): Negative quantity on hand (qoh=-5) at line 7.
+- [CRITICAL] gate1.non_positive_price (L13): Zero, negative, or invalid unit_price ('0.00') at line 13.
+- [WARNING] spc.price_outlier_10x (L24): Unit price 999.00 is 19.88x median (50.25), threshold 10.0x
+
+GATE 2 SUMMARY
+------------------------------------------------------------
+verdict: BLOCK
+critical_count: 2
+warning_count: 1
+total_skus: 25
+skus_with_aces_fitment: 0
+aces_fitment_coverage_pct: 0.00%
+pies_complete_skus: 22
+pies_completeness_pct: 88.00%
+- [CRITICAL] gate2.aces_fitment_coverage (L0): 0.0% ACES fitment coverage below threshold 80.0%
+- [CRITICAL] gate2.duplicate_brand_sku (L26): Normalized Brand+SKU collision for CARDONE:00101A at line 26 (first seen at line 2).
+- [WARNING] gate2.pies_completeness (L0): 88.0% PIES completeness (22/25 SKUs)
+
+NORMALIZED SKUS (SORTED BY BRAND_NORM, PART_NUMBER_NORM)
+------------------------------------------------------------
+-  | 00117S | sku=:00117S | qoh=13 | atp=11 | price=29.50 | core=0.00 | fitment=NO
+-  | 00121W | sku=:00121W | qoh=20 | atp=18 | price=19.75 | core=0.00 | fitment=NO
+- AISIN | 00119U | sku=AISIN:00119U | qoh=9 | atp=7 | price=92.00 | core=0.00 | fitment=NO
+- BOSCH | 00109J | sku=BOSCH:00109J | qoh=28 | atp=26 | price=14.50 | core=0.00 | fitment=NO
+- BOSCH | 00123Y | sku=BOSCH:00123Y | qoh=3 | atp=1 | price=999.00 | core=0.00 | fitment=NO
+- CARDONE | 00101A | sku=CARDONE:00101A | qoh=14 | atp=12 | price=54.00 | core=25.00 | fitment=NO
+- CARDONE | 00101A | sku=CARDONE:00101A | qoh=14 | atp=12 | price=54.00 | core=25.00 | fitment=NO
+- CARDONE | 00103C | sku=CARDONE:00103C | qoh=6 | atp=4 | price=72.00 | core=30.00 | fitment=NO
+- CARDONE | 00110K | sku=CARDONE:00110K | qoh=7 | atp=5 | price=68.00 | core=35.00 | fitment=NO
+- CARDONE | 00116R | sku=CARDONE:00116R | qoh=4 | atp=2 | price=162.00 | core=40.00 | fitment=NO
+- DAYCO | 00118T | sku=DAYCO:00118T | qoh=22 | atp=20 | price=36.00 | core=0.00 | fitment=NO
+- DELPHI | 00122X | sku=DELPHI:00122X | qoh=5 | atp=3 | price=135.00 | core=0.00 | fitment=NO
+- DENSO | 00107G | sku=DENSO:00107G | qoh=12 | atp=10 | price=115.00 | core=0.00 | fitment=NO
+- GATES | 00106F | sku=GATES:00106F | qoh=-5 | atp=0 | price=24.00 | core=0.00 | fitment=NO
+- GATES | 00124Z | sku=GATES:00124Z | qoh=25 | atp=23 | price=47.50 | core=0.00 | fitment=NO
+- MONROE | 00111L | sku=MONROE:00111L | qoh=10 | atp=8 | price=58.00 | core=0.00 | fitment=NO
+- MOOG | 00104D | sku=MOOG:00104D | qoh=21 | atp=19 | price=42.00 | core=0.00 | fitment=NO
+- MOOG | 00120V | sku=MOOG:00120V | qoh=17 | atp=15 | price=51.00 | core=0.00 | fitment=NO
+- NGK | 00114P | sku=NGK:00114P | qoh=34 | atp=32 | price=12.75 | core=0.00 | fitment=NO
+- RAYBESTOS | 00105E | sku=RAYBESTOS:00105E | qoh=16 | atp=14 | price=49.50 | core=0.00 | fitment=NO
+- STANDARD | 00102B | sku=STANDARD:00102B | qoh=9 | atp=7 | price=38.50 | core=0.00 | fitment=NO
+- STANDARD | 00108H | sku=STANDARD:00108H | qoh=19 | atp=17 | price=31.25 | core=0.00 | fitment=NO
+- STANDARD | 00115Q | sku=STANDARD:00115Q | qoh=11 | atp=9 | price=45.00 | core=0.00 | fitment=NO
+- TIMKEN | 00113N | sku=TIMKEN:00113N | qoh=8 | atp=6 | price=84.00 | core=0.00 | fitment=NO
+- WAGNER | 00112M | sku=WAGNER:00112M | qoh=15 | atp=13 | price=0.00 | core=0.00 | fitment=NO
+
+ONE-EMAIL DIAGNOSTIC
+------------------------------------------------------------
+subject: [AutoParts.com Onboarding] BLOCK — sup_heritage_flatfile (class_d_legacy_flat.txt)
+gate1_defects: 6
+gate2_defects: 3

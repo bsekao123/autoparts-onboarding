@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping, Sequence
+
+_NON_ALNUM_RE = re.compile(r"[^A-Z0-9]+")
 
 
 def _has_field_value(row: Mapping[str, Any], field: str) -> bool:
@@ -139,12 +142,39 @@ def evaluate_gate2(
         findings.append(pies_finding)
         gate2_only_findings.append(pies_finding)
 
+    supersession_flagged_skus = 0
+    interchange_flagged_skus = 0
     seen_brand_part: dict[tuple[str, str], int] = {}
     for idx, row in enumerate(normalized_rows, start=1):
         line_no = int(row.get("line_number") or idx)
         brand_norm = str(row.get("brand_norm") or "").strip()
         part_norm = str(row.get("part_number_norm") or "").strip()
         sku = str(row.get("sku") or f"{brand_norm}:{part_norm}").strip(":")
+
+        sup_raw = row.get("supersession") or row.get("supersession_part")
+        if bool(row.get("has_supersession")) or (sup_raw is not None and str(sup_raw).strip()):
+            supersession_flagged_skus += 1
+        inter_raw = row.get("interchange_part")
+        if bool(row.get("has_interchange")) or (inter_raw is not None and str(inter_raw).strip()):
+            interchange_flagged_skus += 1
+
+        if sup_raw is not None and part_norm:
+            sup_norm = _NON_ALNUM_RE.sub("", str(sup_raw).strip().upper())
+            if sup_norm and sup_norm == part_norm:
+                findings.append(
+                    _make_gate2_finding(
+                        check_id="gate2.self_supersession",
+                        severity="WARNING",
+                        category="schema",
+                        line_number=line_no,
+                        column_name="supersession_part",
+                        sku=sku,
+                        message=(
+                            f"SKU {sku} supersedes itself ({sup_raw}) at line {line_no}."
+                        ),
+                        sample_value=str(sup_raw),
+                    )
+                )
 
         if part_norm:
             key = (brand_norm, part_norm)
@@ -212,6 +242,8 @@ def evaluate_gate2(
             "aces_fitment_coverage_pct": aces_fitment_coverage_pct,
             "pies_complete_skus": pies_complete_skus,
             "pies_completeness_pct": pies_completeness_pct,
+            "supersession_flagged_skus": supersession_flagged_skus,
+            "interchange_flagged_skus": interchange_flagged_skus,
             "gate2_only_findings": gate2_only_findings,
         },
     }

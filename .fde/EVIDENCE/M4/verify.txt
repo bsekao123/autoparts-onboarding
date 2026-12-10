@@ -1,0 +1,102 @@
+MILESTONE M4 — INDEPENDENT READ-ONLY VERIFICATION EVIDENCE
+Verifier: W4 (Independent Read-Only Verifier / Adversary)
+Timestamp: 2026-12-10T20:39:35+02:00
+
+========================================================================
+AUDIT TABLE
+========================================================================
+| # | Check | Status | Key Result |
+|---|-------|--------|------------|
+| 1 | scripts/make_samples.py --check | PASS | Exit 0; all 5 sample fixtures + manifest.json match byte-for-byte |
+| 2 | python3 tasks.py test | PASS | Exit 0; Ran 67 tests in 14.958s (OK) |
+| 3 | python3 tasks.py lint | PASS | Exit 0; 0 violations across 47 Python files and .fde/DELTA_LOG.jsonl (Rules 1-6) |
+| 4 | python3 tasks.py ui-check | PASS | Exit 0; Tier 2 UI-CHECK PASSED (Tier 1 Playwright skipped) |
+| 5 | python3 tasks.py doctor | PASS | Exit 0; Python 3.13.5, SQLite 3.46.1 STRICT, UTF-8, DATA_DIR isolation verified |
+| 6 | Class D Adversarial CLI Probe | PASS | Exit 1; BLOCK/HELD; Gate 1 (4 crit, 2 warn) exact lines L7,L11,L13,L18/L22,L24,L26; Gate 2 0.00% ACES; byte-identical to tests/golden/class-d-expected.txt |
+| 7 | Fuzzy Eval & Spike Cleanup | PASS | .fde/tmp/spike-a & spike-b absent; benchmark_eval_set hit_rate=1.0 (>=0.80), llm_calls=0 (32/32, 6.086ms) |
+| 8 | Frozen Baseline & Security Hygiene | PASS* | git diff b08ad48 on frozen paths = 0 bytes; no plaintext secrets; resolve_credentials_ref("sk_live_plaintext") raises ConnectorPullError (*Note: gdrive_edge.py defines _resolve_required_token rather than resolve_env_credential) |
+
+========================================================================
+RAW EVIDENCE
+========================================================================
+
+--- CHECK 1: python3 scripts/make_samples.py --check ---
+Exit code: 0
+CHECK PASSED: All 5 sample fixtures + manifest.json match byte-for-byte.
+
+--- CHECK 2: python3 tasks.py test ---
+Exit code: 0
+...................................................................
+----------------------------------------------------------------------
+Ran 67 tests in 14.958s
+
+OK
+
+--- CHECK 3: python3 tasks.py lint ---
+Exit code: 0
+LINT PASSED: 0 violations across 47 Python files and .fde/DELTA_LOG.jsonl (Rules 1-6).
+
+--- CHECK 4: python3 tasks.py ui-check ---
+Exit code: 0
+Tier 1 (Playwright/live browser): skipped (fallback to Tier 2)
+UI-CHECK PASSED (Tier 2): ui/index.html, ui/styles.css, ui/app.js, assets, and live checks verified.
+
+--- CHECK 5: python3 tasks.py doctor ---
+Exit code: 0
+Python: /usr/bin/python3 (3.13.5)
+SQLite: 3.46.1
+Stdout encoding: utf-8
+DATA_DIR: /home/bsekao/autoparts-onboarding/DATA_DIR
+Workspace write check: OK
+Runtime & optional adapters:
+  node: /usr/local/bin/node
+  npm: /usr/local/bin/npm
+  chromium/google-chrome: /usr/bin/chromium
+  pytest: not installed (optional)
+  playwright: not installed (optional)
+  openpyxl: not installed (optional)
+  fastapi: not installed (optional)
+  uvicorn: not installed (optional)
+Harness files: all 8 required paths present
+DOCTOR PASSED: environment, SQLite STRICT, UTF-8, and DATA_DIR isolation verified.
+
+--- CHECK 6: Class D Adversarial CLI Probe ---
+Command: python3 -m onboard run ../fixtures/samples/class_d_legacy_flat.txt --connector ../fixtures/connectors/class-d.json --clock 2026-12-10T12:00:00Z --data-dir <temp_dir> (cwd: onboarding-pipeline)
+EXIT_CODE: 1
+MATCHES_GOLDEN: True
+verdict: BLOCK
+status: HELD
+GATE 1 SUMMARY: critical_count: 4, warning_count: 2, spc_anomaly_count: 1
+- [CRITICAL] gate1.blank_brand (L18): Blank brands on lines L18, L22 (8.00% blank vs max 5.00%).
+- [CRITICAL] gate1.duplicate_sku (L26): Duplicate SKU CARDONE:00101-A at line 26 (first seen at line 2).
+- [WARNING] gate1.encoding_mojibake (L11): Encoding mojibake detected at line 11.
+- [CRITICAL] gate1.negative_qty (L7): Negative quantity on hand (qoh=-5) at line 7.
+- [CRITICAL] gate1.non_positive_price (L13): Zero, negative, or invalid unit_price ('0.00') at line 13.
+- [WARNING] spc.price_outlier_10x (L24): Unit price 999.00 is 19.88x median (50.25), threshold 10.0x
+GATE 2 SUMMARY: aces_fitment_coverage_pct: 0.00%
+
+--- CHECK 7: Fuzzy Eval & Spike Cleanup ---
+ls -la .fde/tmp:
+total 8
+drwxr-xr-x 2 bsekao bsekao 4096 Dec 10 20:33 .
+drwxr-xr-x 4 bsekao bsekao 4096 Dec 10 20:02 ..
+(spike-a and spike-b do not exist)
+
+benchmark_eval_set("fixtures/eval/messy_headers_eval.json"):
+{'strategy': 'variant_b_ngram_cosine_stemmer', 'total': 32, 'hits': 32, 'hit_rate': 1.0, 'llm_calls': 0, 'misses': [], 'elapsed_ms': 6.086}
+
+--- CHECK 8: Frozen Baseline & Security Hygiene Audit ---
+git diff b08ad48 -- connector.schema.json ui/api-contract.json ui/brand-tokens.json ui/assets/autoparts-logo.svg onboarding-pipeline/onboard/store/db.py fixtures/connectors/ fixtures/samples/class_a_nexpart.xml tests/golden/class-a-expected.txt | wc -c:
+0
+
+Secret scan on connectors.py, gdrive_edge.py, sink.py:
+NO_PLAINTEXT_SECRETS_FOUND
+
+resolve_credentials_ref("sk_live_plaintext"):
+RAISED ConnectorPullError Invalid credentials_ref 'sk_live_plaintext': must match ^env:[A-Z][A-Z0-9_]*$ (plaintext credentials are forbidden).
+
+Note: onboard.intake.gdrive_edge does not export `resolve_env_credential` (it uses internal `_resolve_required_token`).
+
+========================================================================
+FINAL VERDICT: PASS
+========================================================================

@@ -172,21 +172,77 @@ def compute_atp_buffer(qoh: int, atp_raw: int | None, safety_buffer: int = 2) ->
 
 
 def isolate_core_charge(unit_price: float | None, core_charge_raw: Any) -> tuple[float, float]:
-    """Isolate refundable core charge from unit price."""
+    """Isolate refundable core charge from unit price (preserving negative values for Gate 2)."""
     price = float(unit_price) if (unit_price is not None and math.isfinite(float(unit_price))) else 0.0
     core_parsed = parse_decimal_price(core_charge_raw)
-    core = float(core_parsed) if (core_parsed is not None and core_parsed >= 0.0) else 0.0
+    core = float(core_parsed) if core_parsed is not None else 0.0
     return (round(price, 4), round(core, 4))
+
+
+def strip_leading_zeros(value: Any) -> str:
+    """Strip leading zeros from alphanumeric SKU/part tokens while preserving '0'."""
+    text = trim_whitespace(value)
+    if not text:
+        return ""
+    return text.lstrip("0") or "0"
+
+
+def split_aces_pies(row: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Split a mapped/canonical row into separate ACES fitment and PIES spec dicts."""
+    aces_fitment = {
+        "aces_fitment_id": trim_whitespace(row.get("aces_fitment_id", "")),
+        "aces_year": trim_whitespace(row.get("aces_year", "")),
+        "aces_make": trim_whitespace(row.get("aces_make", "")),
+        "aces_model": trim_whitespace(row.get("aces_model", "")),
+        "aces_submodel": trim_whitespace(row.get("aces_submodel", "")),
+        "aces_engine": trim_whitespace(row.get("aces_engine", "")),
+    }
+    pies_specs = {
+        "part_number": trim_whitespace(row.get("part_number", "")),
+        "brand": trim_whitespace(row.get("brand", "")),
+        "unit_price": parse_decimal_price(row.get("unit_price")),
+        "description": trim_whitespace(row.get("description", "")),
+        "gtin": trim_whitespace(row.get("gtin", "")),
+        "pies_category": trim_whitespace(row.get("pies_category", "")),
+        "weight_lbs": parse_decimal_price(row.get("weight_lbs")),
+        "list_price": parse_decimal_price(row.get("list_price")),
+        "currency": trim_whitespace(row.get("currency", "")) or "USD",
+    }
+    return (aces_fitment, pies_specs)
+
+
+def flag_supersession(row: Mapping[str, Any]) -> dict[str, bool]:
+    """Return boolean supersession and interchange flags for a supplier row."""
+    sup = trim_whitespace(row.get("supersession_part") or row.get("supersession") or "")
+    inter = trim_whitespace(row.get("interchange_part") or "")
+    return {
+        "has_supersession": bool(sup),
+        "has_interchange": bool(inter),
+    }
+
+
+def lift_xml_root_timestamp(row: Mapping[str, Any], root_ts: Any) -> dict[str, Any]:
+    """Lift a root-level XML timestamp into row['feed_timestamp'] when absent."""
+    out = dict(row)
+    if not trim_whitespace(out.get("feed_timestamp", "")):
+        lifted = trim_whitespace(root_ts)
+        if lifted:
+            out["feed_timestamp"] = lifted
+    return out
 
 
 NAMED_TRANSFORMS: dict[str, Callable[..., Any]] = {
     "strip_bom": strip_bom,
     "trim_whitespace": trim_whitespace,
     "normalize_brand_part": normalize_brand_part,
+    "strip_leading_zeros": strip_leading_zeros,
     "parse_decimal_price": parse_decimal_price,
     "isolate_core_charge": isolate_core_charge,
     "compute_atp_buffer": compute_atp_buffer,
     "coerce_int_qty": coerce_int_qty,
+    "split_aces_pies": split_aces_pies,
+    "lift_xml_root_timestamp": lift_xml_root_timestamp,
+    "flag_supersession": flag_supersession,
 }
 
 __all__ = [
@@ -194,10 +250,14 @@ __all__ = [
     "NAMED_TRANSFORMS",
     "coerce_int_qty",
     "compute_atp_buffer",
+    "flag_supersession",
     "isolate_core_charge",
+    "lift_xml_root_timestamp",
     "normalize_brand_part",
     "normalize_header",
     "parse_decimal_price",
+    "split_aces_pies",
     "strip_bom",
+    "strip_leading_zeros",
     "trim_whitespace",
 ]

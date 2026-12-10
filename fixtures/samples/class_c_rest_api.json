@@ -1,0 +1,62 @@
+{
+  "inventory": {
+    "generated_at": "2026-12-10T11:00:00Z",
+    "items": [
+      {
+        "sku": "BC-7710",
+        "brand": "BREMBO",
+        "qoh": 18,
+        "atp": 17,
+        "unit_price": 89.95,
+        "core_charge": 0.0,
+        "aces_fitment_id": "ACES-71001",
+        "supersession_part": "",
+        "feed_timestamp": "2026-12-10T11:00:00Z"
+      },
+      {
+        "sku": "ALT-9920",
+        "brand": "BOSCH",
+        "qoh": 8,
+        "atp": 7,
+        "unit_price": "194.50",
+        "core_charge": 45.0,
+        "aces_fitment_id": "ACES-71002",
+        "supersession_part": "ALT-9921",
+        "feed_timestamp": "2026-12-10T11:00:00Z"
+      },
+      {
+        "sku": "WP-4402",
+        "brand": "AISIN",
+        "qoh": 12,
+        "atp": 11,
+        "unit_price": 112.0,
+        "core_charge": "0.00",
+        "aces_fitment_id": "ACES-71003",
+        "supersession_part": "",
+        "feed_timestamp": "2026-12-10T11:00:00Z"
+      },
+      {
+        "sku": "CAL-5518",
+        "brand": "CARDONE",
+        "qoh": 6,
+        "atp": 5,
+        "unit_price": "78.25",
+        "core_charge": 35.0,
+        "aces_fitment_id": "ACES-71004",
+        "supersession_part": "",
+        "feed_timestamp": "2026-12-10T11:00:00Z"
+      },
+      {
+        "sku": "STR-3310",
+        "brand": "KYB",
+        "qoh": 24,
+        "atp": 23,
+        "unit_price": 64.8,
+        "core_charge": 0.0,
+        "aces_fitment_id": "ACES-71005",
+        "supersession_part": "",
+        "feed_timestamp": "2026-12-10T11:00:00Z"
+      }
+    ]
+  }
+}

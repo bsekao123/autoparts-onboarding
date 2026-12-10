@@ -95,6 +95,8 @@ def normalize_rows(
 
         supersession = trim_whitespace(row.get("supersession_part", "")) or None
         interchange_part = trim_whitespace(row.get("interchange_part", "")) or None
+        has_supersession = bool(supersession)
+        has_interchange = bool(interchange_part)
         feed_timestamp = trim_whitespace(row.get("feed_timestamp", "")) or None
         warehouse_code = trim_whitespace(row.get("warehouse_code", "")) or None
 
@@ -111,6 +113,8 @@ def normalize_rows(
             "core_charge": core_charge,
             "description": description,
             "has_fitment": has_fitment,
+            "has_supersession": has_supersession,
+            "has_interchange": has_interchange,
             "aces_fitment": aces_fitment,
             "pies_specs": pies_specs,
             "supersession": supersession,
@@ -133,6 +137,8 @@ def normalize_rows(
                 "core_charge": core_charge,
                 "description": description,
                 "has_fitment": has_fitment,
+                "has_supersession": has_supersession,
+                "has_interchange": has_interchange,
                 "aces_fitment": aces_fitment,
                 "pies_specs": pies_specs,
                 "supersession": supersession,

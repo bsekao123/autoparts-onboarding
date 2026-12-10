@@ -25,3 +25,4 @@ __pycache__/
 .venv/
 venv/
 node_modules/
+case-studies/

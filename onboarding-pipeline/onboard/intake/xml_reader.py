@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+
 from collections import defaultdict
 from typing import Any
 
@@ -72,7 +73,10 @@ def parse_xml(
     if not xml_text.strip():
         return (), [], None
 
-    root = ET.fromstring(xml_text)
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        raise ValueError(f"Malformed XML feed: {exc}") from exc
     chosen_tag = xml_record_tag or _select_record_tag(root)
     if not chosen_tag:
         return (), [], None

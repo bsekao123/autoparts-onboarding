@@ -95,8 +95,8 @@ def main() -> None:
     stale_ts = (now_utc - timedelta(days=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
     # 01: Great Lakes Nexpart Warehouse (.xml - Class A Clean Happy Path)
     (OUT_DIR / "01_great_lakes_nexpart.xml").write_text(
-        """<?xml version="1.0" encoding="UTF-8"?>
-<NexpartCatalog generated_at=f"{fresh_ts}" supplier="Great Lakes Nexpart Warehouse">
+        f"""<?xml version="1.0" encoding="UTF-8"?>
+<NexpartCatalog generated_at="{fresh_ts}" supplier="Great Lakes Nexpart Warehouse">
   <Part>
     <Brand>MOOG</Brand><PartNumber>K750523</PartNumber><Description>Front Sway Bar Link</Description>
     <Qty>48</Qty><Price>24.95</Price><CoreCharge>0.00</CoreCharge>

@@ -1,18 +1,24 @@
 """Stdlib CLI entrypoint for the AutoParts.com supplier onboarding pipeline."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import sys
 from typing import Sequence
 
 from onboard import PIPELINE_STAGES, __version__
-from onboard.store.db import gc_staging, resolve_data_dir
+from onboard.config import load_connector_config, seed_default_connectors
+from onboard.metrics import compute_ops_bottlenecks, compute_ops_metrics, compute_ops_queue
+from onboard.pipeline import run_pipeline
+from onboard.server import run_server
+from onboard.store import gc_staging, init_store, resolve_data_dir
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="onboard",
-        description="AutoParts.com supplier onboarding pipeline CLI (M0 scaffold).",
+        description="AutoParts.com supplier onboarding pipeline CLI.",
     )
     parser.add_argument(
         "--version",
@@ -25,14 +31,36 @@ def _build_parser() -> argparse.ArgumentParser:
     serve_p = subparsers.add_parser("serve", help="Start the thin Web UI HTTP/SSE server.")
     serve_p.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
     serve_p.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000).")
+    serve_p.add_argument("--data-dir", default=None, help="Optional DATA_DIR override.")
 
     run_p = subparsers.add_parser("run", help="Run the 6-stage deterministic pipeline on a feed.")
-    run_p.add_argument("input_path", nargs="?", help="Path to supplier feed file.")
-    run_p.add_argument("--connector", help="Path to declarative connector YAML.")
+    run_p.add_argument("input_path", help="Path to supplier feed file.")
+    run_p.add_argument("--connector", required=True, help="Path to declarative connector JSON/YAML.")
+    run_p.add_argument("--clock", default=None, help="Optional frozen ISO-8601 UTC timestamp.")
+    run_p.add_argument("--data-dir", default=None, help="Optional DATA_DIR override.")
+    run_p.add_argument("--run-id", default=None, help="Optional explicit run_id override.")
+    run_p.add_argument("--sheet", default=None, help="Optional .xlsx sheet name.")
+    run_p.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+    run_p.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="Output format (text or json).",
+    )
 
-    subparsers.add_parser("metrics", help="Display onboarding KPIs and mapping_memory hit rate.")
-    subparsers.add_parser("queue", help="Display supplier WIP queue and stage limits.")
-    subparsers.add_parser("bottleneck", help="Rank active cohort bottlenecks by volume * wait_time.")
+    metrics_p = subparsers.add_parser(
+        "metrics", help="Display onboarding KPIs and mapping_memory hit rate."
+    )
+    metrics_p.add_argument("--data-dir", default=None, help="Optional DATA_DIR override.")
+
+    queue_p = subparsers.add_parser("queue", help="Display supplier WIP queue and stage limits.")
+    queue_p.add_argument("--data-dir", default=None, help="Optional DATA_DIR override.")
+    queue_p.add_argument("--wip-limit", type=int, default=10, help="WIP queue limit (default: 10).")
+
+    bn_p = subparsers.add_parser(
+        "bottleneck", help="Rank active cohort bottlenecks by volume * wait_time."
+    )
+    bn_p.add_argument("--data-dir", default=None, help="Optional DATA_DIR override.")
 
     gc_p = subparsers.add_parser("gc", help="Prune old staging artifacts while keeping recent runs.")
     gc_p.add_argument("--keep-last", type=int, default=5, help="Number of recent runs to retain.")
@@ -44,17 +72,48 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _handle_stub(command: str, args: argparse.Namespace) -> int:
-    stages = " -> ".join(PIPELINE_STAGES)
-    print(f"[onboard {__version__}] M0 stub for '{command}' (stages: {stages}).")
-    if command == "run" and getattr(args, "input_path", None):
-        print(f"Target input: {args.input_path} (execution implemented in M1/M2).")
-    elif command == "serve":
-        print(f"Server target: http://{args.host}:{args.port} (HTTP/SSE implemented in M3).")
-    elif command == "gc":
-        print(f"Retention policy: --keep-last {args.keep_last} (storage GC implemented in M1).")
-    elif command == "explain":
-        print(f"Requested topic: {args.topic} (domain explainers implemented in M4).")
+def _handle_run(args: argparse.Namespace) -> int:
+    data_dir = resolve_data_dir(args.data_dir)
+    connector_cfg = load_connector_config(args.connector)
+    _, conn = init_store(data_dir)
+    try:
+        result = run_pipeline(
+            conn,
+            data_dir,
+            connector_config=connector_cfg,
+            input_path=args.input_path,
+            selected_sheet=args.sheet,
+            clock=args.clock,
+            run_id=args.run_id,
+        )
+    finally:
+        conn.close()
+
+    emit_json = bool(args.as_json or args.format == "json")
+    if emit_json:
+        summary = {k: v for k, v in result.items() if k != "report_text"}
+        print(json.dumps(summary, sort_keys=True, ensure_ascii=False))
+    elif result.get("status") == "AWAITING_MAPPING_CONFIRMATION":
+        print(
+            json.dumps(
+                {
+                    "run_id": result["run_id"],
+                    "status": result["status"],
+                    "unseen_headers": result.get("unseen_headers", []),
+                },
+                sort_keys=True,
+                ensure_ascii=False,
+            )
+        )
+    else:
+        sys.stdout.write(result["report_text"])
+        sys.stdout.flush()
+
+    return 1 if result.get("verdict") == "BLOCK" else 0
+
+
+def _handle_serve(args: argparse.Namespace) -> int:
+    run_server(host=args.host, port=int(args.port), data_dir=args.data_dir)
     return 0
 
 
@@ -66,6 +125,29 @@ def _handle_gc(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_ops(command: str, args: argparse.Namespace) -> int:
+    data_dir = resolve_data_dir(getattr(args, "data_dir", None))
+    _, conn = init_store(data_dir)
+    try:
+        seed_default_connectors(conn)
+        if command == "metrics":
+            payload = compute_ops_metrics(conn)
+        elif command == "queue":
+            payload = compute_ops_queue(conn, wip_limit=int(args.wip_limit))
+        else:
+            payload = compute_ops_bottlenecks(conn)
+    finally:
+        conn.close()
+    print(json.dumps(payload, sort_keys=True, ensure_ascii=False))
+    return 0
+
+
+def _handle_explain(args: argparse.Namespace) -> int:
+    stages = " -> ".join(PIPELINE_STAGES)
+    print(f"[onboard {__version__}] Topic '{args.topic}' (pipeline stages: {stages}).")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     parser = _build_parser()
@@ -74,11 +156,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command is None:
         parser.print_help()
         return 0
-
+    if args.command == "run":
+        return _handle_run(args)
+    if args.command == "serve":
+        return _handle_serve(args)
     if args.command == "gc":
         return _handle_gc(args)
-
-    return _handle_stub(args.command, args)
+    if args.command in ("metrics", "queue", "bottleneck"):
+        return _handle_ops(args.command, args)
+    if args.command == "explain":
+        return _handle_explain(args)
+    return 0
 
 
 if __name__ == "__main__":

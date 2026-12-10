@@ -1,7 +1,13 @@
-"""Core checks boundary (100% Python stdlib).
+"""Deterministic Gate 1, SPC, and Gate 2 check evaluators (100% stdlib)."""
 
-Owns Gate 1 structural/statistical (SPC) feed checks and Gate 2 canonical
-ACES/PIES checks, including freshness.unverifiable and outlier detection.
-"""
+from __future__ import annotations
 
-__all__: list[str] = []
+from .gate1_checks import evaluate_gate1
+from .gate2_checks import evaluate_gate2
+from .spc import evaluate_spc
+
+__all__ = [
+    "evaluate_gate1",
+    "evaluate_gate2",
+    "evaluate_spc",
+]

@@ -1,0 +1,42 @@
+MILESTONE M2 WAVE 4B — READ-ONLY VERIFIER / ADVERSARY RE-CHECK
+Timestamp: 2026-12-10T17:45:00Z
+Verdict: PASS (All 7 verification matrix checks passed)
+
+PRIOR FINDINGS RE-VERIFIED:
+1. Multisheet XLSX `POST /api/runs` without `selected_sheet` using `conn_class_e_spreadsheet`
+   -> FIXED: Returns 422 `SHEET_SELECTION_REQUIRED` with 3 sheets in `details.sheets`.
+2. Hostile Class D CSV (`fixtures/hostile/11_spc_and_seeded_defects.csv`) against `conn_class_d_legacy_flat`
+   -> FIXED: Evaluates directly to `verdict == "BLOCK"`, `status == "HELD"`, rejects publish with 422, and returns `copy_ready=True` on `/one-email`.
+
+VERIFICATION MATRIX:
+[PASS] 1. python3 tasks.py test
+       Ran 45 tests in 8.172s — OK (exit 0)
+
+[PASS] 2. python3 tasks.py lint
+       LINT PASSED: 0 violations across 40 Python files and .fde/DELTA_LOG.jsonl (Rules 1-6). (exit 0)
+
+[PASS] 3. python3 tasks.py doctor
+       Python 3.13.5, SQLite 3.46.1, UTF-8, DATA_DIR isolated, all 8 required paths present.
+       DOCTOR PASSED: environment, SQLite STRICT, UTF-8, and DATA_DIR isolation verified. (exit 0)
+
+[PASS] 4. Frozen M1 integrity
+       git diff 8412945 -- onboarding-pipeline/onboard/store/ ui/api-contract.json connector.schema.json
+       Output: 0 bytes (empty diff)
+
+[PASS] 5. 100% Python stdlib audit (onboarding-pipeline/onboard/)
+       STDLIB_AUDIT: 30 files, non_stdlib=[]
+
+[PASS] 6. Independent CLI golden byte-for-byte diff
+       PYTHONPATH=onboarding-pipeline python3 -m onboard run fixtures/samples/class_a_nexpart.xml --connector fixtures/connectors/class-a.json --clock 2026-12-10T12:00:00Z --data-dir <tmp>
+       GOLDEN_DIFF: EXACT MATCH (2133 bytes) against tests/golden/class-a-expected.txt
+
+[PASS] 7. Live subprocess adversarial probe (onboard serve)
+       - GET /api/health -> 200 {'data_dir_isolated': True, 'llm_enabled': False, 'schema_user_version': 1, 'sqlite_journal_mode': 'wal', 'status': 'ok'}
+       - Class A XML upload + POST /api/runs -> 201 / 202 verdict=PASS
+       - GET /api/runs/{id}/events -> 200 text/event-stream, monotonic ids=[1..13]
+       - POST /api/runs/{id}/publish (approved_by="system") -> 422 (Two-Key Safety)
+       - POST /api/runs/{id}/publish (approved_by="verifier_human", idempotency_key="adv-key-1") -> 200 idempotent_replay=False; repeat -> 200 idempotent_replay=True, identical receipt_sha256
+       - POST /api/snapshots/{snapshot_id}/rollback (approved_by="verifier_human") -> 200
+       - Hostile Class D CSV upload + POST /api/runs (conn_class_d_legacy_flat) -> 202 verdict=BLOCK status=HELD, GET /api/runs/{id} -> verdict=BLOCK, publish -> 422, /one-email -> 200 (copy_ready=True)
+       - Multisheet XLSX upload -> 201 (requires_sheet_selection=True, 3 sheets); POST /api/runs (conn_class_e_spreadsheet, no selected_sheet) -> 422 SHEET_SELECTION_REQUIRED with 3 sheets in details.sheets
+       - Subprocess terminated and temp directories cleaned up.

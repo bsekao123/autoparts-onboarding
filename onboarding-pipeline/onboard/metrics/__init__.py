@@ -1,7 +1,11 @@
-"""Core operational metrics boundary (100% Python stdlib).
+"""Operational metrics, WIP queue, and bottleneck ranking (100% stdlib)."""
 
-Owns mapping_memory_hit_rate, llm_calls_per_onboarding, WIP queue limits,
-and volume * wait_time cohort bottleneck ranking.
-"""
+from __future__ import annotations
 
-__all__: list[str] = []
+from .ops import compute_ops_bottlenecks, compute_ops_metrics, compute_ops_queue
+
+__all__ = [
+    "compute_ops_bottlenecks",
+    "compute_ops_metrics",
+    "compute_ops_queue",
+]

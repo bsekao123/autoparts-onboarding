@@ -1,84 +1,132 @@
-# Milestone M1 Execution Plan (`PLAN.md`)
+# Milestone M2 Execution Plan (`PLAN.md`) — Walking Skeleton + Live Upload API
 
-**Milestone:** M1 — SQLite `STRICT` Store, Sink Contract & Hostile Probes  
-**Contract:** Governed by [AGENTS.md](AGENTS.md) v2.7 & [SPEC.md](SPEC.md) v1.0  
-**Order Enforced:** `PLAN.md -> SCHEMAS/CONTRACTS -> PARALLEL CODE/FIXTURES/TESTS -> INDEPENDENT VERIFIER`
+**Version:** 2.0 (Milestone M2 Locked Plan)  
+**Contract:** Governed by [AGENTS.md](AGENTS.md) v2.7 and [SPEC.md](SPEC.md) v1.0  
+**Baseline Commit:** `8412945` (M0–M1 frozen: `onboard/store/`, `connector.schema.json`, `ui/api-contract.json`, `fixtures/hostile/`, `fixtures/connectors/`)  
+**Execution Order:** `PLAN.md -> GOLDEN FILE (tests/golden/class-a-expected.txt) -> CODE -> VERIFY`  
+**Zero-Dependency Mandate:** 100% Python 3.13 standard library across ALL M2 modules (`intake/`, `normalize/`, `checks/`, `gates/`, `metrics/`, `server/`, `pipeline.py`, `config.py`, `__main__.py`) — zero third-party pip packages required.
 
 ---
 
 ## 1. Commercial Outcome & Ambition Targets `[S][A][D][R]`
 
-* **`[A]` Altitude:** Eliminate silent catalogue corruption and feed-ingestion surprises across all 5 supplier classes (`A`–`E`) by locking declarative config-over-code schemas, a `STRICT` WAL persistence engine, idempotent rollbackable publishing, and hostile wire-physics probes before building the M2 pipeline stages.
-* **`[S]` Speed:** Fan out 3 strictly disjoint Hydrogen (`medium`) workers in parallel once `PLAN.md`, `connector.schema.json`, and `ui/api-contract.json` are locked; use single-transaction batch writes and 64 KB chunked SHA-256 streaming.
-* **`[D]` Depth:** Enforce SQLite `STRICT` DDL, `PRAGMA user_version` migrations, `busy_timeout=5000`, monotonic `seq_num` per `run_id`, covering `(supplier_id, brand_norm, part_number_norm)` indexes, 500-row finding caps with exact failure counts, and byte-offset-pinned hostile feed manifests.
-* **`[R]` Range:** Bake Forensic Audit Receipts (`input_sha256` + `config_version` + hash-chained rollback snapshots), Two-Key publish safety, SPC anomaly badge schemas, One-Email Supplier Diagnostics, and plain-language `docs/explain/` analogies directly into the M1 contracts and database layer.
+* **`[S]` Speed:** Parallel disjoint Hydrogen Medium fan-out across Wave 1 (`intake/`, `normalize/`, `checks/+gates/+metrics/`), single-transaction batch inserts (`record_gate_findings`, `insert_staged_skus`), 64 KB chunked SHA-256 upload streaming, and `mapping_memory` SQLite cache lookup resolving known headers with `0` LLM calls.
+* **`[A]` Altitude:** Prevent zero-fitment, corrupt-encoding, duplicate-SKU, and invalid-price SKUs from leaking into AutoParts.com search (`B-01`/`B-02`) while tagging every `stage_events` row with its operational clock owner (`operator`/`supplier`/`system`/`engineering`/`approval`).
+* **`[D]` Depth:** Byte-level sniffing (UTF-8 BOM, UTF-16 LE/BE, cp1252 mojibake, CRLF/LF, delimiter sniffing, empty-after-BOM), OOXML `.xlsx` multi-sheet discovery via stdlib `zipfile` + `xml.etree.ElementTree`, XML distinct-child-tag record scoring + root timestamp attribute lifting, identity-mapped Gate 2 validation surfacing Gate-2-only findings (`0% fitment coverage`), strict `<= 5` masked sample row redaction cap, and byte-identical Class A golden report match.
+* **`[R]` Range:** Dedicated SPC Anomaly Badges (`10x` median price outlier, cliff-to-zero, constant-qty trap, SKU collapse, distribution drift), One-Email Rule supplier diagnostic (`copy_ready: true`), Two-Key Publish safety (`FileSink.promote`), and SHA-256 `publish_snapshots` idempotent rollback.
 
 ---
 
-## 2. Disjoint Ownership Map (One Owner Per Path)
+## 2. Locked Module Contracts & Disjoint Worker Ownership
 
-| Owner / Tier | Role | Owned Paths (Write Allowed) | Forbidden Paths |
-| :--- | :--- | :--- | :--- |
-| **Orchestrator** (`gemini-4-neon`, `high`) | Architect & Contract Lock | `PLAN.md`, `connector.schema.json`, `ui/api-contract.json`, `.fde/STATE.md`, `.fde/DELTA_LOG.jsonl` | `onboarding-pipeline/onboard/**`, `fixtures/**`, `tests/**`, `docs/**` |
-| **Worker A** (`gemini-4-hydrogen`, `medium`) | Storage & Sink Engineer | `onboarding-pipeline/onboard/store/__init__.py`, `onboarding-pipeline/onboard/store/db.py`, `onboarding-pipeline/onboard/store/sink.py`, `onboarding-pipeline/onboard/__main__.py` | `fixtures/**`, `tests/**`, `docs/**`, `ui/**`, `tasks.py` |
-| **Worker B** (`gemini-4-hydrogen`, `medium`) | Hostile Probes & Eval Engineer | `fixtures/hostile/**`, `fixtures/eval/**`, `fixtures/connectors/**` | `onboarding-pipeline/**`, `tests/**`, `docs/**`, `ui/**`, `tasks.py` |
-| **Worker C** (`gemini-4-hydrogen`, `medium`) | ADRs & Test Suite Engineer | `docs/adr/**`, `docs/explain/**`, `tests/test_store.py`, `tests/test_sink.py`, `tests/test_hostile_and_contracts.py` | `onboarding-pipeline/**`, `fixtures/**`, `ui/**`, `tasks.py` |
-| **Worker D** (`gemini-4-hydrogen`, `low`) | Read-Only Verifier & Adversary | *(Read-only — zero repo edits)* | All tracked repository files |
+Frozen M0–M1 paths (`ACCEPT = read-only`): `onboard/store/db.py`, `onboard/store/sink.py`, `connector.schema.json`, `ui/api-contract.json`, `fixtures/hostile/*`, `fixtures/connectors/*`, `tests/golden/class-a-expected.txt`, `SPEC.md`, `PLAN.md`.
+
+### Wave 1 — Parallel Implementation Workers (`gemini-4-hydrogen`, `medium`)
+
+#### Worker A: Intake & Format Parser Engineer
+* **OWNED PATHS:**
+  * `onboarding-pipeline/onboard/intake/__init__.py`
+  * `onboarding-pipeline/onboard/intake/sniff.py`
+  * `onboarding-pipeline/onboard/intake/xlsx_reader.py`
+  * `onboarding-pipeline/onboard/intake/xml_reader.py`
+  * `onboarding-pipeline/onboard/intake/parsers.py`
+* **Locked Public Interfaces:**
+  * `SniffResult` dataclass: `detected_format: str`, `detected_encoding: str`, `delimiter: str | None`, `has_bom: bool`, `line_ending: str`, `has_mojibake: bool`, `mojibake_lines: tuple[int, ...]`, `sheets: tuple[str, ...]`, `requires_sheet_selection: bool`, `is_empty: bool`.
+  * `ParsedFeed` dataclass: `sniff: SniffResult`, `headers: tuple[str, ...]`, `rows: tuple[dict[str, Any], ...]` (each row dict includes `"_line_number": int` and `"_raw_values": dict[str, str]`, plus lifted root attrs like `"@generated_at"`), `selected_sheet: str | None`, `xml_record_tag: str | None`, `warnings: tuple[dict[str, Any], ...]`.
+  * `sniff_bytes(data: bytes, filename: str = "", configured_format: str | None = None, configured_encoding: str = "auto", configured_delimiter: str | None = None) -> SniffResult`
+  * `sniff_file(path: Path | str, ...) -> SniffResult`
+  * `list_xlsx_sheets(path_or_bytes: Path | str | bytes) -> list[str]`
+  * `parse_xlsx(path_or_bytes: Path | str | bytes, sheet_name: str | None = None) -> tuple[tuple[str, ...], list[dict[str, Any]], str]`
+  * `parse_xml(text_or_bytes: str | bytes, *, xml_record_tag: str | None = None, xml_root_timestamp_attr: str | None = None) -> tuple[tuple[str, ...], list[dict[str, Any]], str | None]`
+  * `parse_feed_file(path: Path | str, *, filename: str = "", intake_config: Mapping[str, Any] | None = None, selected_sheet: str | None = None) -> ParsedFeed`
+  * Must handle all 13 hostile fixtures (`01`..`13`), `fixtures/samples/class_a_nexpart.xml`, `str` value coercion, ragged rows without crashing, distinct-child-tag XML scoring (beating 15 decoy `<meta>` elements), root attribute lifting, multi-sheet `.xlsx` discovery & parsing via stdlib `zipfile` + `xml.etree.ElementTree`, and cp1252/mojibake line detection.
+
+#### Worker B: Normalize & Mapping Memory Engineer
+* **OWNED PATHS:**
+  * `onboarding-pipeline/onboard/normalize/__init__.py`
+  * `onboarding-pipeline/onboard/normalize/transforms.py`
+  * `onboarding-pipeline/onboard/normalize/mapper.py`
+  * `onboarding-pipeline/onboard/normalize/canonical.py`
+* **Locked Public Interfaces (100% stdlib — AST Rule 3 & Rule 5 enforced):**
+  * `CANONICAL_FIELDS: tuple[str, ...]` matching `connector.schema.json`.
+  * `normalize_header(header: str) -> str`
+  * `mask_sample_value(value: Any) -> str` and `collect_masked_samples(rows: Sequence[Mapping[str, Any]], header: str, *, max_sample_rows: int = 5) -> list[str]` (hard capped at `min(max_sample_rows, 5)` and slicing `[:5]`).
+  * `MappingResult` dataclass: `resolved_map: dict[str, str]`, `unseen_proposals: list[dict[str, Any]]` (conforming to `$defs.UnseenMappingProposal`), `mapping_memory_hits: int`, `total_headers: int`, `llm_calls: int`, `requires_confirmation: bool`.
+  * `resolve_headers(conn: sqlite3.Connection | None, supplier_id: str, headers: Sequence[str], rows: Sequence[Mapping[str, Any]], mapping_config: Mapping[str, Any], *, confirmed_mappings: Mapping[str, str] | None = None, llm_enabled: bool = False) -> MappingResult`
+    * Resolution precedence: (1) `confirmed_mappings`, (2) `mapping_memory` SQLite lookup (`lookup_mapping_memory` -> increments `mapping_memory_hits`, `0` LLM calls), (3) `mapping_config["field_map"]` (exact or normalized match, `0` LLM calls), (4) deterministic alias heuristic -> emits `UnseenMappingProposal` with `masked_samples` (`<= 5` items).
+  * `apply_mapping_to_rows(rows: Sequence[Mapping[str, Any]], resolved_map: Mapping[str, str]) -> list[dict[str, Any]]`
+  * `normalize_brand_part(brand: str, part_number: str, brand_aliases: Mapping[str, str] | None = None, *, strip_leading_zeros: bool = False) -> tuple[str, str, str]` returning `(brand_norm, part_number_norm, canonical_sku)` where `brand_norm` is upper alphanumeric (after alias resolution), `part_number_norm` strips hyphens/spaces/punctuation and uppercases (preserving leading zeros unless `strip_leading_zeros=True`), and `canonical_sku = f"{brand_norm}:{part_number_norm}"`.
+  * `normalize_rows(mapped_rows: Sequence[Mapping[str, Any]], connector_config: Mapping[str, Any]) -> list[dict[str, Any]]` returning canonical rows sorted deterministically by `(brand_norm, part_number_norm, line_number)` with fields: `line_number`, `brand_raw`, `brand_norm`, `part_number_raw`, `part_number_norm`, `sku`, `qoh`, `atp`, `unit_price`, `core_charge`, `description`, `has_fitment`, `aces_fitment`, `pies_specs`, `supersession`, `interchange_part`, `feed_timestamp`, `payload`.
+
+#### Worker C: Checks, SPC, Gate Engine & Ops Metrics Engineer
+* **OWNED PATHS:**
+  * `onboarding-pipeline/onboard/checks/__init__.py`
+  * `onboarding-pipeline/onboard/checks/gate1_checks.py`
+  * `onboarding-pipeline/onboard/checks/spc.py`
+  * `onboarding-pipeline/onboard/checks/gate2_checks.py`
+  * `onboarding-pipeline/onboard/gates/__init__.py`
+  * `onboarding-pipeline/onboard/gates/engine.py`
+  * `onboarding-pipeline/onboard/gates/one_email.py`
+  * `onboarding-pipeline/onboard/gates/report.py`
+  * `onboarding-pipeline/onboard/metrics/__init__.py`
+  * `onboarding-pipeline/onboard/metrics/ops.py`
+* **Locked Public Interfaces (100% stdlib — AST Rule 3 enforced):**
+  * `evaluate_gate1(mapped_rows: Sequence[Mapping[str, Any]], connector_config: Mapping[str, Any], *, sniff_info: Mapping[str, Any] | None = None, evaluated_at: str, previous_run_stats: Mapping[str, Any] | None = None) -> dict[str, Any]`
+    * Returns `{"verdict": "PASS"|"WARN"|"BLOCK", "critical_count": int, "warning_count": int, "findings": list[dict], "spc_anomalies": list[dict]}`.
+    * Checks: encoding/mojibake (`CRITICAL`), negative qty (`CRITICAL`), zero/negative price (`CRITICAL`), duplicate SKU (`CRITICAL`), blank brand % > `max_blank_brand_pct` (`CRITICAL` when exceeded, `WARNING` if >0 and <= threshold), freshness check against `stale_after_hours` (emits named warning `freshness.unverifiable` when timestamp missing in `warn_unverifiable` mode, `CRITICAL` in `strict` mode when missing or stale), plus SPC checks (`spc.price_outlier_10x`, `spc.constant_qty_trap`, `spc.cliff_to_zero`, `spc.sku_collapse`, `spc.distribution_drift`) returning `$defs.SpcAnomalyBadge` objects AND corresponding findings with `is_spc_anomaly=True`.
+  * `evaluate_gate2(normalized_rows: Sequence[Mapping[str, Any]], connector_config: Mapping[str, Any]) -> dict[str, Any]`
+    * Identity-mapped canonical validation against normalized rows.
+    * Checks: ACES fitment coverage % vs `min_aces_fitment_coverage_pct` (explicitly produces Gate-2-only finding `gate2.aces_fitment_coverage`, e.g., `0% fitment coverage`), PIES completeness vs `pies_required_fields`, Brand+SKU collision (`duplicate_brand_sku_policy`), core charge isolation.
+    * Returns `{"verdict": "PASS"|"WARN"|"BLOCK", "critical_count": int, "warning_count": int, "findings": list[dict], "aces_pies_coverage": {...}}`.
+  * `combine_verdicts(gate1_verdict: str, gate2_verdict: str) -> str`
+  * `build_one_email_diagnostic(...) -> dict[str, Any]` matching `$defs.OneEmailDiagnostic` (`copy_ready: True`).
+  * `render_deterministic_report(run_summary: Mapping[str, Any], stage_events: Sequence[Mapping[str, Any]], gate1_result: Mapping[str, Any], gate2_result: Mapping[str, Any], normalized_rows: Sequence[Mapping[str, Any]], one_email: Mapping[str, Any]) -> str` — MUST match `tests/golden/class-a-expected.txt` byte-for-byte for `fixtures/samples/class_a_nexpart.xml` + `fixtures/connectors/class-a.json` at `evaluated_at="2026-12-10T12:00:00Z"`.
+  * `compute_ops_metrics(conn)`, `compute_ops_queue(conn, wip_limit=10)`, `compute_ops_bottlenecks(conn)` matching `/api/ops/{metrics,queue,bottlenecks}`.
 
 ---
 
-## 3. Locked Python API & Schema Contract (Worker A <-> Worker C Interface)
+### Wave 2 — Pipeline Engine, CLI & HTTP/SSE Server (`gemini-4-hydrogen`, `medium`)
 
-### 3.1 `onboard.store.db` (100% Python stdlib)
-* Constants: `SCHEMA_VERSION = 1`, `DEFAULT_BUSY_TIMEOUT_MS = 5000`, `DEFAULT_MAX_UPLOAD_MB = 50`, `CHUNK_SIZE = 65536`, `MAX_FINDING_SAMPLES_PER_CHECK = 500`, `VALID_CLOCK_OWNERS = ("operator", "supplier", "system", "engineering", "approval")`.
-* Exceptions: `UploadSizeLimitError(ValueError)`, `StoreValidationError(ValueError)`.
-* Dataclasses: `BlobRecord(sha256: str, byte_size: int, path: Path, deduplicated: bool)`.
-* Core Functions:
-  * `resolve_data_dir(override: Path | str | None = None) -> Path`
-  * `connect_db(db_path: Path | str, *, busy_timeout_ms: int = 5000) -> sqlite3.Connection`
-    * Configures `PRAGMA journal_mode=WAL;`, `PRAGMA busy_timeout={busy_timeout_ms};`, `PRAGMA foreign_keys=ON;`, `PRAGMA synchronous=NORMAL;`, `row_factory=sqlite3.Row`.
-  * `migrate_db(conn: sqlite3.Connection) -> int` (idempotent `PRAGMA user_version` migrations; returns current version `SCHEMA_VERSION`).
-  * `init_store(data_dir: Path | str | None = None) -> tuple[Path, sqlite3.Connection]` (ensures `uploads/`, `staging/`, `published/` dirs, opens & migrates `onboard.db`).
-  * `store_blob_stream(stream: BinaryIO, data_dir: Path | str, *, max_bytes: int | None = None, chunk_size: int = 65536) -> BlobRecord`
-  * `store_blob_file(source_path: Path | str, data_dir: Path | str, *, max_bytes: int | None = None) -> BlobRecord`
-  * `get_blob_path(data_dir: Path | str, sha256: str) -> Path`
-  * `append_stage_event(conn: sqlite3.Connection, run_id: str, stage: str, status: str, *, clock_owner: str = "system", wait_seconds: float = 0.0, payload: dict[str, Any] | None = None, now_iso: str | None = None) -> int` (allocates monotonic `seq_num` per `run_id` atomically via `BEGIN IMMEDIATE`; returns `seq_num`).
-  * `list_stage_events(conn: sqlite3.Connection, run_id: str) -> list[dict[str, Any]]` (explicit `ORDER BY seq_num ASC`).
-  * `record_gate_findings(conn: sqlite3.Connection, run_id: str, gate: str, findings: Sequence[Mapping[str, Any]], *, max_samples_per_check: int = 500, now_iso: str | None = None) -> dict[str, dict[str, int | bool]]` (single transaction per gate; caps stored rows at `max_samples_per_check` per `check_id` while storing exact `total_failure_count` and `is_capped` flag; returns per-check summary `{check_id: {"stored": int, "total_failure_count": int, "is_capped": bool}}`).
-  * `insert_staged_skus(conn: sqlite3.Connection, run_id: str, supplier_id: str, rows: Sequence[Mapping[str, Any]]) -> int` (single transaction batch insert).
-  * `lookup_staged_sku(conn: sqlite3.Connection, supplier_id: str, brand_norm: str, part_number_norm: str) -> list[dict[str, Any]]` (uses covering index `idx_staged_skus_brand_part`, explicit `ORDER BY sku_row_id ASC`).
-  * `upsert_mapping_memory(conn: sqlite3.Connection, supplier_id: str, header_norm: str, canonical_field: str, *, approved_by: str, transform_name: str | None = None, confidence: float = 1.0, now_iso: str | None = None) -> None`
-  * `lookup_mapping_memory(conn: sqlite3.Connection, supplier_id: str, header_norm: str) -> dict[str, Any] | None` (increments `hit_count` when found).
-  * `checkpoint_wal(conn: sqlite3.Connection) -> tuple[int, int, int]` (`PRAGMA wal_checkpoint(TRUNCATE)`).
-  * `gc_staging(data_dir: Path | str, *, keep_last: int = 5) -> dict[str, Any]` (prunes oldest staging dirs beyond `keep_last`, removes `.tmp` upload remnants, checkpoints WAL if `onboard.db` exists).
-
-### 3.2 `onboard.store.sink` (100% Python stdlib)
-* Exceptions: `SinkError(RuntimeError)`, `SinkGateError(SinkError)`, `SnapshotNotFoundError(SinkError)`.
-* Frozen Dataclasses (each with deterministic `to_dict()`):
-  * `NormalizedBatch(run_id: str, supplier_id: str, config_version: str, input_sha256: str, gate1_verdict: str, gate2_verdict: str, rows: tuple[dict[str, Any], ...], actor: str = "system", created_at: str | None = None)`
-  * `StageReceipt(snapshot_id: str, run_id: str, supplier_id: str, sku_count: int, stage_path: str, payload_sha256: str, created_at: str)`
-  * `PublishReceipt(snapshot_id: str, run_id: str, supplier_id: str, idempotency_key: str, status: str, sku_count: int, input_sha256: str, config_version: str, receipt_sha256: str, approved_by: str, published_path: str, created_at: str, idempotent_replay: bool = False)`
-  * `RollbackReceipt(rollback_snapshot_id: str, target_snapshot_id: str, supplier_id: str, restored_sku_count: int, receipt_sha256: str, approved_by: str, created_at: str)`
-* Abstract Interface: `SinkInterface(ABC)` with `stage(batch) -> StageReceipt`, `promote(snapshot_id, idempotency_key, *, approved_by) -> PublishReceipt`, `rollback(target_snapshot_id, *, approved_by) -> RollbackReceipt`.
-* Concrete Implementation: `FileSink(data_dir: Path | str, conn: sqlite3.Connection | None = None, *, clock: Callable[[], str] | None = None)`.
-  * Enforces Two-Key Safety on `promote()`: requires `approved_by` (non-empty, not `'system'`) and linked run/stage gate verdict in `('PASS', 'WARN_APPROVED')`; raises `SinkGateError` otherwise.
-  * Guarantees idempotency on `promote()`: re-calling with the same `idempotency_key` returns the recorded `PublishReceipt(idempotent_replay=True)` with zero duplicate writes.
-  * `rollback(target_snapshot_id, *, approved_by)`: restores immutable snapshot payload to `published/<supplier_id>/active.json` and records a hash-chained `ROLLBACK` snapshot row referencing `parent_snapshot_id=target_snapshot_id`.
-
-### 3.3 `fixtures/hostile/` & `fixtures/eval/` Contract (Worker B <-> Worker C Interface)
-* `fixtures/hostile/manifest.json`: JSON object with `schema_version`, `max_upload_bytes` (`52428800`), `oversize_probe` (exact spec for `52428801`-byte deterministic generator), and `fixtures` list (≥12 concrete files under `fixtures/hostile/`), each entry pinning:
-  * `id`, `filename`, `category`, `byte_size`, `sha256`, `encoding`, `expected_behavior`, `pinned_offsets` (list of `{label, byte_offset, line_number, hex_or_snippet}`).
-* `fixtures/hostile/make_oversize_probe.py`: stdlib helper exposing `write_oversize_probe(dest: Path, target_bytes: int = 52_428_801) -> tuple[Path, str, int]` to materialize the deterministic >50 MB bound fixture without bloating git history.
-* `fixtures/eval/messy_headers_eval.json`: JSON object with `schema_version` and `cases` list (≥30 entries), each containing `case_id`, `supplier_class` (`A`–`E`), `raw_header`, `sample_values` (≤5 masked strings), `expected_canonical_field`, `expected_transform`, and `notes`.
-* `fixtures/connectors/class-{a,b,c,d,e}.json`: 5 complete declarative connector examples validating against `connector.schema.json`.
+#### Worker D: Pipeline Orchestrator & HTTP/SSE Server Engineer
+* **OWNED PATHS:**
+  * `onboarding-pipeline/onboard/config.py`
+  * `onboarding-pipeline/onboard/pipeline.py`
+  * `onboarding-pipeline/onboard/__main__.py`
+  * `onboarding-pipeline/onboard/server/__init__.py`
+  * `onboarding-pipeline/onboard/server/multipart.py`
+  * `onboarding-pipeline/onboard/server/sse.py`
+  * `onboarding-pipeline/onboard/server/http_server.py`
+* **Locked Responsibilities:**
+  * `config.py`: Load declarative connectors from `.json` or `.yaml`/`.yml` (using `encoding="utf-8-sig"` + `.lstrip("\ufeff")` for AST Rule 1), seed connectors from `fixtures/connectors/` into DB on server startup if not present.
+  * `pipeline.py`: End-to-end 6-stage engine (`run_pipeline`, `confirm_run_mappings`, `publish_run`, `hold_run`, `rollback_snapshot`, `get_run_state`, `get_run_findings`, `get_run_one_email`, `get_run_receipt`, `get_run_events`) wired to `onboard/store/db.py` and `FileSink`, deterministic `run_id = f"run-{connector_id}-{input_sha256[:12]}"` (disambiguated if already present), frozen `clock` injection, single-tx batch writes, `checkpoint_wal(conn)` after run completion.
+  * `server/`: 100% stdlib `ThreadingHTTPServer` implementing EVERY endpoint in `ui/api-contract.json` (`/api/health`, `/api/uploads`, `/api/runs`, `/api/runs/{id}`, `/api/runs/{id}/events`, `/api/runs/{id}/mappings/confirm`, `/api/runs/{id}/findings`, `/api/runs/{id}/one-email`, `/api/runs/{id}/publish`, `/api/runs/{id}/hold`, `/api/runs/{id}/receipt`, `/api/snapshots/{id}/rollback`, `/api/templates/class-e`, `/api/ops/{metrics,queue,bottlenecks}`, plus static `ui/` file serving). Streaming upload enforces 50 MB / `ONBOARD_MAX_UPLOAD_MB` cap returning `413`.
+  * `__main__.py`: Wires `onboard run` (with `--connector`, `--clock`, `--data-dir`, `--run-id`, `--sheet`, `--format`), `onboard serve` (with `--host`, `--port`, `--data-dir`), `onboard gc`, `onboard metrics`, `onboard queue`, `onboard bottleneck` while preserving `sys.stdout.reconfigure(encoding="utf-8")`.
 
 ---
 
-## 4. Exit Verification Commands
+### Wave 3 — M2 Test Suite (`gemini-4-hydrogen`, `medium`)
 
-1. `python3 tasks.py lint` (0 AST/schema violations across all Python files and `.fde/DELTA_LOG.jsonl`)
-2. `python3 tasks.py doctor` (environment, SQLite `STRICT`, UTF-8 stdout, non-synced `DATA_DIR`)
-3. `python3 tasks.py test` (all M1 `unittest` suites: SQLite `STRICT`, `user_version` migrations, concurrent writer lock test, 64 KB chunked SHA-256 + >50 MB bound test, 500-row finding cap, `onboard gc`, `FileSink` idempotency/two-key/rollback, hostile manifest offset integrity, ≥30 mapping eval cases, and `connector.schema.json` + `ui/api-contract.json` structural validation)
-4. `PYTHONPATH=onboarding-pipeline python3 -m onboard gc --keep-last 5` (CLI GC integration exits `0`)
-5. Independent Read-Only Verifier/Adversary audit (`gemini-4-hydrogen`, `low`) passes with 0 defects.
-6. Clean git commit: `git add -A && git commit -m "feat(m1): sqlite strict store, sink contract, and hostile probes"`.
+#### Worker E: M2 Verification & Test Engineer
+* **OWNED PATHS:**
+  * `tests/test_m2_intake.py`
+  * `tests/test_m2_pipeline_golden.py`
+  * `tests/test_m2_server_sse.py`
+* **Coverage:**
+  * All 13 hostile fixtures parsed & sniffed accurately (BOM, UTF-16 LE/BE, cp1252 mojibake, semicolon, 3-sheet `.xlsx` discovery & sheet parse, ragged CSV, CRLF, XML distinct-child scoring & root attr lifting, nested JSON, SPC seeded defects, empty-after-BOM, pipe leading zeros).
+  * Class A golden byte-for-byte match against `tests/golden/class-a-expected.txt` (and determinism across 2 runs with frozen clock).
+  * `mapping_memory` 0-LLM cache hit + unseen header pause (`AWAITING_MAPPING_CONFIRMATION`) + `<= 5` masked sample row cap + human confirmation resume + second-run `mapping_memory` hit.
+  * Two-Key Publish (`FileSink.promote` rejects `system` or `BLOCK`, succeeds with human `approved_by` + idempotency replay) + SHA-256 `publish_snapshots` rollback.
+  * Live HTTP/SSE server integration tests on ephemeral port: `/api/health`, multipart + raw upload, 413 oversize cap, multi-sheet `.xlsx` sheet enumeration, `/api/runs`, live SSE `text/event-stream` with monotonic `seq_num`, `/api/runs/{id}/findings`, `/api/runs/{id}/one-email`, `/api/runs/{id}/publish`, `/api/runs/{id}/receipt`, `/api/snapshots/{id}/rollback`, `/api/ops/{metrics,queue,bottlenecks}`, `/api/templates/class-e`.
+
+---
+
+### Wave 4 — Independent Read-Only Verifier / Adversary (`gemini-4-hydrogen`, `low`)
+
+* **OWNED PATHS:** Read-only audit + `.fde/EVIDENCE/M2/verify.txt` only (never modifies production code or tests).
+* **Exit Checks Executed:**
+  1. `python3 tasks.py test`
+  2. `python3 tasks.py lint`
+  3. `python3 tasks.py doctor`
+  4. Independent CLI golden diff: `PYTHONPATH=onboarding-pipeline python3 -m onboard run fixtures/samples/class_a_nexpart.xml --connector fixtures/connectors/class-a.json --clock 2026-12-10T12:00:00Z --data-dir <tmp>` compared byte-for-byte against `tests/golden/class-a-expected.txt`.
+  5. Live HTTP upload + SSE + Two-Key Publish + Rollback adversarial probe against `python3 -m onboard serve`.
+  6. AST Rule 3 stdlib-purity & Rule 5 `<= 5` redaction audit across every new M2 file.

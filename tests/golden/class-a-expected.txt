@@ -1,0 +1,66 @@
+AUTOPARTS.COM ONBOARDING REPORT
+============================================================
+run_id: run-conn_class_a_nexpart-b7acd3b41f0a
+supplier_id: sup_nexpart_midwest
+connector_id: conn_class_a_nexpart
+supplier_class: A
+config_version: 1.0.0
+input_filename: class_a_nexpart.xml
+input_sha256: b7acd3b41f0a7476b34542c15ddca01132ddd8420f7c42d1a9b7ccd279d99c64
+input_bytes: 1981
+detected_format: xml
+detected_encoding: utf-8
+evaluated_at: 2026-12-10T12:00:00Z
+verdict: PASS
+status: COMPLETED
+
+STAGE SUMMARY
+------------------------------------------------------------
+1. intake: completed (clock=system)
+2. map: completed (clock=system)
+3. gate1: completed (clock=system)
+4. normalise: completed (clock=system)
+5. gate2: completed (clock=system)
+6. publish: awaiting_input (clock=approval)
+
+MAPPING TELEMETRY
+------------------------------------------------------------
+total_headers: 9
+resolved_headers: 9
+mapping_memory_hits: 0
+mapping_memory_hit_rate: 0.00%
+llm_calls: 0
+unseen_headers: 0
+
+GATE 1 SUMMARY
+------------------------------------------------------------
+verdict: PASS
+critical_count: 0
+warning_count: 0
+spc_anomaly_count: 0
+findings: none
+
+GATE 2 SUMMARY
+------------------------------------------------------------
+verdict: PASS
+critical_count: 0
+warning_count: 0
+total_skus: 4
+skus_with_aces_fitment: 4
+aces_fitment_coverage_pct: 100.00%
+pies_complete_skus: 4
+pies_completeness_pct: 100.00%
+findings: none
+
+NORMALIZED SKUS (SORTED BY BRAND_NORM, PART_NUMBER_NORM)
+------------------------------------------------------------
+- AISIN | PMP1190 | sku=AISIN:PMP1190 | qoh=11 | atp=9 | price=118.50 | core=0.00 | fitment=YES
+- BOSCH | SPK4410 | sku=BOSCH:SPK4410 | qoh=25 | atp=23 | price=12.40 | core=0.00 | fitment=YES
+- BREMBO | ROT3041 | sku=BREMBO:ROT3041 | qoh=15 | atp=13 | price=74.95 | core=0.00 | fitment=YES
+- DENSO | ALT6102 | sku=DENSO:ALT6102 | qoh=6 | atp=4 | price=229.00 | core=40.00 | fitment=YES
+
+ONE-EMAIL DIAGNOSTIC
+------------------------------------------------------------
+subject: [AutoParts.com Onboarding] PASS — sup_nexpart_midwest (class_a_nexpart.xml)
+gate1_defects: 0
+gate2_defects: 0

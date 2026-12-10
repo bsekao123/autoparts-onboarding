@@ -577,19 +577,39 @@ def _cmd_ui_check(args: argparse.Namespace) -> int:
     return proc.returncode
 
 
+def _build_pipeline_env(*, force_zero_ai: bool = False) -> dict[str, str]:
+    env = os.environ.copy()
+    paths = [str(REPO_ROOT / "onboarding-pipeline"), str(REPO_ROOT)]
+    existing = env.get("PYTHONPATH")
+    if existing:
+        paths.append(existing)
+    env["PYTHONPATH"] = os.pathsep.join(paths)
+    if force_zero_ai:
+        env["ONBOARD_LLM_ENABLED"] = "0"
+    else:
+        env.setdefault("ONBOARD_LLM_ENABLED", "0")
+    return env
+
+
 def _cmd_test(_args: argparse.Namespace) -> int:
     tests_dir = REPO_ROOT / "tests"
-    env = os.environ.copy()
-    pkg_dir = str(REPO_ROOT / "onboarding-pipeline")
-    env["PYTHONPATH"] = f"{pkg_dir}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else pkg_dir
+    env = _build_pipeline_env(force_zero_ai=False)
 
-    test_files = list(tests_dir.glob("test_*.py")) if tests_dir.exists() else []
-    if test_files:
+    if tests_dir.exists() and any(tests_dir.rglob("test_*.py")):
         if importlib.util.find_spec("pytest") is not None:
             proc = subprocess.run([sys.executable, "-m", "pytest", str(tests_dir)], cwd=REPO_ROOT, env=env, check=False)
             return proc.returncode
         proc = subprocess.run(
-            [sys.executable, "-m", "unittest", "discover", "-s", str(tests_dir)],
+            [
+                sys.executable,
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "tests",
+                "-p",
+                "test_*.py",
+            ],
             cwd=REPO_ROOT,
             env=env,
             check=False,
@@ -620,20 +640,26 @@ def _cmd_test(_args: argparse.Namespace) -> int:
 
 def _cmd_parity(_args: argparse.Namespace) -> int:
     parity_test = REPO_ROOT / "tests" / "test_parity.py"
-    if parity_test.exists() and importlib.util.find_spec("pytest") is not None:
-        proc = subprocess.run([sys.executable, "-m", "pytest", str(parity_test)], cwd=REPO_ROOT, check=False)
-        return proc.returncode
-    print("PARITY SKIPPED (M0 scaffold): HTTP-vs-CLI parity suite activates in M4.")
-    return 0
+    if not parity_test.is_file():
+        print(f"PARITY FAILED: missing {parity_test}")
+        return 1
+    env = _build_pipeline_env(force_zero_ai=True)
+    if importlib.util.find_spec("pytest") is not None:
+        cmd = [sys.executable, "-m", "pytest", str(parity_test)]
+    else:
+        cmd = [sys.executable, "-m", "unittest", "tests/test_parity.py"]
+    proc = subprocess.run(cmd, cwd=REPO_ROOT, env=env, check=False)
+    return proc.returncode
 
 
 def _cmd_mutate(_args: argparse.Namespace) -> int:
     mutate_script = REPO_ROOT / "scripts" / "mutate_gates.py"
-    if mutate_script.exists():
-        proc = subprocess.run([sys.executable, str(mutate_script)], cwd=REPO_ROOT, check=False)
-        return proc.returncode
-    print("MUTATE SKIPPED (M0 scaffold): gate mutation suite activates in M5.")
-    return 0
+    if not mutate_script.is_file():
+        print(f"MUTATE FAILED: missing {mutate_script}")
+        return 1
+    env = _build_pipeline_env(force_zero_ai=True)
+    proc = subprocess.run([sys.executable, str(mutate_script)], cwd=REPO_ROOT, env=env, check=False)
+    return proc.returncode
 
 
 def _cmd_build(_args: argparse.Namespace) -> int:

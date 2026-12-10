@@ -1,0 +1,6 @@
+# Lesson: HTTP-vs-CLI Parity, Zero-False-Positive Mutation Recall & Scale WAL Hygiene (M5)
+
+- **Never** gate `tasks.py parity` or `tasks.py mutate` behind an optional third-party runner (`pytest`) that silently prints `SKIPPED` and exits `0` when absent — always provide a stdlib `unittest` / direct Python fallback with `ONBOARD_LLM_ENABLED=0` so CI and stop hooks fail loudly on any missing or broken parity/mutation suite.
+- **Never** verify SPC mutation detectors in isolation without first auditing clean multi-class feeds (including a `PUBLISHED` cross-run baseline) for `0` false positives — pairing 100% synthetic defect recall with a zero-false-positive clean floor prevents threshold drift from blocking valid suppliers.
+- **Never** omit `PRAGMA wal_checkpoint(TRUNCATE)` and `onboard gc --keep-last 5` verification from scale rehearsals — verifying 1,000-supplier throughput alongside `wal_bytes == 0` and the 500-row `gate_findings` cap proves long-term disk and lock stability under concurrent WAL writers.
+- **Never** pass `-t .` to `python3 -m unittest discover -s tests` when `tests/` intentionally omits `tests/__init__.py` — omitting `-t` lets `tests/` act as the discovery root while discovering nested packages (`tests/regression/`, `tests/mutation/`, `tests/scale/`) cleanly.

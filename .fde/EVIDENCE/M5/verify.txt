@@ -1,0 +1,112 @@
+================================================================================
+MILESTONE M5 — INDEPENDENT READ-ONLY VERIFIER AUDIT EVIDENCE
+================================================================================
+Timestamp: 2026-12-10T21:13:14+02:00
+Baseline Commit: 4a86920 (M4 Complete)
+Verifier Agent: gemini-4-hydrogen (thought_level=low, strictly read-only)
+Audit Verdict: PASS (9/9 checks passed, 0 defects)
+Zero-AI Floor: ONBOARD_LLM_ENABLED=0 (Total llm_calls=0)
+Custom Code Ratio: 0 (zero supplier-specific Python modules under onboard/)
+================================================================================
+
+[CHECK 1] ONBOARD_LLM_ENABLED=0 python3 tasks.py test
+Exit Code: 0
+--------------------------------------------------------------------------------
+...................
+[SCALE TELEMETRY] 1,000 suppliers in 4.07s | onboard.db=6.41 MB | wal_bytes=0 | staging_kept=5
+.......................................................................
+----------------------------------------------------------------------
+Ran 90 tests in 35.357s
+
+OK
+
+[CHECK 2] ONBOARD_LLM_ENABLED=0 python3 tasks.py parity
+Exit Code: 0
+--------------------------------------------------------------------------------
+...
+----------------------------------------------------------------------
+Ran 3 tests in 9.446s
+
+OK
+
+[CHECK 3] ONBOARD_LLM_ENABLED=0 python3 tasks.py mutate
+Exit Code: 0
+--------------------------------------------------------------------------------
+=== AutoParts.com Adversary Mutation Suite (Zero-AI) ===
+Clean-run false positives: 0
+  [PASS] clean_25row_published_followup: verdict=PASS crit=0 warn=0 spc=0 llm_calls=0
+  [PASS] clean_class_a_nexpart.xml: verdict=PASS crit=0 warn=0 spc=0 llm_calls=0
+  [PASS] clean_class_b_erp.csv: verdict=PASS crit=0 warn=0 spc=0 llm_calls=0
+  [PASS] clean_class_c_rest_api.json: verdict=PASS crit=0 warn=0 spc=0 llm_calls=0
+  [PASS] clean_class_e_spreadsheet.xlsx: verdict=PASS crit=0 warn=0 spc=0 llm_calls=0
+Mutation recall: 12/12 = 100.0%
+  [CAUGHT] price_outlier_10x -> spc.price_outlier_10x (verdict=WARN, badges=['spc.price_outlier_10x'], llm_calls=0)
+  [CAUGHT] cliff_to_zero_stock -> spc.cliff_to_zero (verdict=WARN, badges=['spc.cliff_to_zero'], llm_calls=0)
+  [CAUGHT] constant_qty_999_trap -> spc.constant_qty_trap (verdict=WARN, badges=['spc.constant_qty_trap'], llm_calls=0)
+  [CAUGHT] sku_count_collapse -> spc.sku_collapse (verdict=WARN, badges=['spc.sku_collapse'], llm_calls=0)
+  [CAUGHT] distribution_shift_drift -> spc.distribution_drift (verdict=WARN, badges=['spc.distribution_drift'], llm_calls=0)
+  [CAUGHT] blank_brand_drift -> gate1.blank_brand (verdict=BLOCK, badges=[], llm_calls=0)
+  [CAUGHT] negative_qty -> gate1.negative_qty (verdict=BLOCK, badges=[], llm_calls=0)
+  [CAUGHT] zero_price -> gate1.non_positive_price (verdict=BLOCK, badges=[], llm_calls=0)
+  [CAUGHT] duplicate_sku -> gate1.duplicate_sku (verdict=BLOCK, badges=[], llm_calls=0)
+  [CAUGHT] cp1252_mojibake -> gate1.encoding_mojibake (verdict=WARN, badges=[], llm_calls=0)
+  [CAUGHT] zero_aces_fitment -> gate2.aces_fitment_coverage (verdict=BLOCK, badges=[], llm_calls=0)
+  [CAUGHT] negative_core_charge -> gate2.negative_core_charge (verdict=BLOCK, badges=[], llm_calls=0)
+Total llm_calls=0
+
+[CHECK 4] python3 tasks.py lint
+Exit Code: 0
+--------------------------------------------------------------------------------
+LINT PASSED: 0 violations across 56 Python files and .fde/DELTA_LOG.jsonl (Rules 1-6).
+
+[CHECK 5] python3 tasks.py ui-check
+Exit Code: 0
+--------------------------------------------------------------------------------
+Tier 1 (Playwright/live browser): skipped (fallback to Tier 2)
+UI-CHECK PASSED (Tier 2): ui/index.html, ui/styles.css, ui/app.js, assets, and live checks verified.
+
+[CHECK 6] python3 tasks.py doctor
+Exit Code: 0
+--------------------------------------------------------------------------------
+Python: /usr/bin/python3 (3.13.5)
+SQLite: 3.46.1
+Stdout encoding: utf-8
+DATA_DIR: /home/bsekao/autoparts-onboarding/DATA_DIR
+Workspace write check: OK
+Runtime & optional adapters:
+  node: /usr/local/bin/node
+  npm: /usr/local/bin/npm
+  chromium/google-chrome: /usr/bin/chromium
+  pytest: not installed (optional)
+  playwright: not installed (optional)
+  openpyxl: not installed (optional)
+  fastapi: not installed (optional)
+  uvicorn: not installed (optional)
+Harness files: all 8 required paths present
+DOCTOR PASSED: environment, SQLite STRICT, UTF-8, and DATA_DIR isolation verified.
+
+[CHECK 7] python3 scripts/inject_lessons.py
+Exit Code: 0
+--------------------------------------------------------------------------------
+Top 5 recent lessons printed including 2026-12-10-m5-parity-mutation-scale.md.
+
+[CHECK 8] Frozen-Baseline Integrity Diff (vs. 4a86920)
+Exit Code: 0
+--------------------------------------------------------------------------------
+0 frozen-baseline files modified (empty diff across SPEC.md, kpi.yml,
+connector.schema.json, ui/, onboarding-pipeline/, fixtures/, tests/golden/,
+tests/test_store.py, tests/test_sink.py, tests/test_hostile_and_contracts.py,
+tests/test_m2_*.py, tests/test_m3_*.py, tests/test_m4_*.py).
+
+[CHECK 9] git status --short (Pre-Evidence/State)
+Exit Code: 0
+--------------------------------------------------------------------------------
+ M .fde/DELTA_LOG.jsonl
+ M PLAN.md
+ M tasks.py
+?? .agents/lessons/2026-12-10-m5-parity-mutation-scale.md
+?? scripts/mutate_gates.py
+?? tests/mutation/
+?? tests/regression/
+?? tests/scale/
+?? tests/test_parity.py

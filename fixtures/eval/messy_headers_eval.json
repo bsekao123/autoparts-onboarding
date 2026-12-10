@@ -1,0 +1,294 @@
+{
+  "schema_version": "1.0",
+  "max_sample_values_per_case": 5,
+  "cases": [
+    {
+      "case_id": "EVAL-01",
+      "supplier_class": "A",
+      "raw_header": "PartNum_Clean",
+      "sample_values": ["BRK-1042", "00451-A", "ALT-5501"],
+      "expected_canonical_field": "part_number",
+      "expected_transform": "normalize_brand_part",
+      "notes": "Nexpart XML part number element with leading zeros preserved."
+    },
+    {
+      "case_id": "EVAL-02",
+      "supplier_class": "B",
+      "raw_header": "MFG_ITEM_NO",
+      "sample_values": ["SPK-901", "WPR-220", "RAD-774", "HUB-512"],
+      "expected_canonical_field": "part_number",
+      "expected_transform": "trim_whitespace",
+      "notes": "Major ERP manufacturer item number."
+    },
+    {
+      "case_id": "EVAL-03",
+      "supplier_class": "D",
+      "raw_header": "VendorSKU#",
+      "sample_values": ["00092-B", "CLU-401", "THM-108"],
+      "expected_canonical_field": "part_number",
+      "expected_transform": "normalize_brand_part",
+      "notes": "Legacy flat-file SKU header with trailing hash."
+    },
+    {
+      "case_id": "EVAL-04",
+      "supplier_class": "A",
+      "raw_header": "AAIA_BrandCode",
+      "sample_values": ["BREMBO", "BOSCH", "ACDELCO"],
+      "expected_canonical_field": "brand",
+      "expected_transform": "normalize_brand_part",
+      "notes": "Nexpart AAIA brand label."
+    },
+    {
+      "case_id": "EVAL-05",
+      "supplier_class": "E",
+      "raw_header": "Mfr / Line",
+      "sample_values": ["WAGNER", "CARDONE", "FRAM", "NGK"],
+      "expected_canonical_field": "brand",
+      "expected_transform": "trim_whitespace",
+      "notes": "Independent retailer spreadsheet brand column."
+    },
+    {
+      "case_id": "EVAL-06",
+      "supplier_class": "B",
+      "raw_header": "WHSE_ON_HAND_QTY",
+      "sample_values": ["24", "8", "120", "0"],
+      "expected_canonical_field": "qoh",
+      "expected_transform": "coerce_int_qty",
+      "notes": "Physical warehouse quantity on hand (distinct from ATP)."
+    },
+    {
+      "case_id": "EVAL-07",
+      "supplier_class": "C",
+      "raw_header": "qty_available_to_sell",
+      "sample_values": ["22", "6", "115", "0"],
+      "expected_canonical_field": "atp",
+      "expected_transform": "compute_atp_buffer",
+      "notes": "REST API Available-To-Promise quantity after safety buffer."
+    },
+    {
+      "case_id": "EVAL-08",
+      "supplier_class": "D",
+      "raw_header": "AvailQty_Net",
+      "sample_values": ["13", "4", "9"],
+      "expected_canonical_field": "atp",
+      "expected_transform": "coerce_int_qty",
+      "notes": "Legacy flat-file net available stock."
+    },
+    {
+      "case_id": "EVAL-09",
+      "supplier_class": "B",
+      "raw_header": "JOBBER_UNIT_COST",
+      "sample_values": ["89.50", "214.00", "12.75"],
+      "expected_canonical_field": "unit_price",
+      "expected_transform": "parse_decimal_price",
+      "notes": "ERP jobber unit price excluding core charge."
+    },
+    {
+      "case_id": "EVAL-10",
+      "supplier_class": "E",
+      "raw_header": "Net Price ($)",
+      "sample_values": ["64,90", "189,50", "129,00"],
+      "expected_canonical_field": "unit_price",
+      "expected_transform": "parse_decimal_price",
+      "notes": "Spreadsheet price with currency symbol and European decimal comma."
+    },
+    {
+      "case_id": "EVAL-11",
+      "supplier_class": "A",
+      "raw_header": "CoreDepositAmt",
+      "sample_values": ["0.00", "45.00", "25.00", "35.00"],
+      "expected_canonical_field": "core_charge",
+      "expected_transform": "isolate_core_charge",
+      "notes": "Remanufactured alternator/caliper refundable core charge isolated from unit price."
+    },
+    {
+      "case_id": "EVAL-12",
+      "supplier_class": "D",
+      "raw_header": "CORE_CHRG_USD",
+      "sample_values": ["30.00", "0.00", "75.00"],
+      "expected_canonical_field": "core_charge",
+      "expected_transform": "isolate_core_charge",
+      "notes": "Legacy flat-file core charge column."
+    },
+    {
+      "case_id": "EVAL-13",
+      "supplier_class": "B",
+      "raw_header": "MSRP_LIST",
+      "sample_values": ["129.99", "299.00", "24.95"],
+      "expected_canonical_field": "list_price",
+      "expected_transform": "parse_decimal_price",
+      "notes": "Manufacturer suggested retail list price."
+    },
+    {
+      "case_id": "EVAL-14",
+      "supplier_class": "C",
+      "raw_header": "iso_curr_cd",
+      "sample_values": ["USD", "CAD"],
+      "expected_canonical_field": "currency",
+      "expected_transform": "trim_whitespace",
+      "notes": "ISO 4217 currency code from REST payload."
+    },
+    {
+      "case_id": "EVAL-15",
+      "supplier_class": "E",
+      "raw_header": "Item Title / Desc",
+      "sample_values": ["Vented Front Brake Rotor", "OEM Water Pump Assembly"],
+      "expected_canonical_field": "description",
+      "expected_transform": "trim_whitespace",
+      "notes": "PIES short product description."
+    },
+    {
+      "case_id": "EVAL-16",
+      "supplier_class": "B",
+      "raw_header": "UPC_EAN_14",
+      "sample_values": ["00037495012345", "00885911098765"],
+      "expected_canonical_field": "gtin",
+      "expected_transform": "trim_whitespace",
+      "notes": "14-digit GTIN/UPC barcode."
+    },
+    {
+      "case_id": "EVAL-17",
+      "supplier_class": "A",
+      "raw_header": "YMM_ModelYear",
+      "sample_values": ["2020", "2021", "2022", "2023"],
+      "expected_canonical_field": "aces_year",
+      "expected_transform": "split_aces_pies",
+      "notes": "ACES vehicle model year."
+    },
+    {
+      "case_id": "EVAL-18",
+      "supplier_class": "E",
+      "raw_header": "Vehicle Make",
+      "sample_values": ["Toyota", "Ford", "Honda", "Chevrolet"],
+      "expected_canonical_field": "aces_make",
+      "expected_transform": "split_aces_pies",
+      "notes": "ACES vehicle make."
+    },
+    {
+      "case_id": "EVAL-19",
+      "supplier_class": "E",
+      "raw_header": "Vehicle Model",
+      "sample_values": ["Camry", "F-150", "Civic", "Silverado"],
+      "expected_canonical_field": "aces_model",
+      "expected_transform": "split_aces_pies",
+      "notes": "ACES vehicle model."
+    },
+    {
+      "case_id": "EVAL-20",
+      "supplier_class": "C",
+      "raw_header": "fitment_submodel",
+      "sample_values": ["XLT", "Sport", "EX-L"],
+      "expected_canonical_field": "aces_submodel",
+      "expected_transform": "split_aces_pies",
+      "notes": "ACES vehicle submodel trim."
+    },
+    {
+      "case_id": "EVAL-21",
+      "supplier_class": "A",
+      "raw_header": "EngineBase_Desc",
+      "sample_values": ["3.5L V6", "5.0L V8", "2.0L L4"],
+      "expected_canonical_field": "aces_engine",
+      "expected_transform": "split_aces_pies",
+      "notes": "ACES engine displacement and configuration."
+    },
+    {
+      "case_id": "EVAL-22",
+      "supplier_class": "A",
+      "raw_header": "ACES_AppID",
+      "sample_values": ["ACES-90112", "ACES-44821", "ACES-77205"],
+      "expected_canonical_field": "aces_fitment_id",
+      "expected_transform": "split_aces_pies",
+      "notes": "Canonical ACES application fitment identifier."
+    },
+    {
+      "case_id": "EVAL-23",
+      "supplier_class": "B",
+      "raw_header": "PIES_PartTerminology",
+      "sample_values": ["Brake Rotor", "Alternator", "Water Pump"],
+      "expected_canonical_field": "pies_category",
+      "expected_transform": "split_aces_pies",
+      "notes": "PIES part terminology / category."
+    },
+    {
+      "case_id": "EVAL-24",
+      "supplier_class": "C",
+      "raw_header": "pkg_weight_lbs",
+      "sample_values": ["14.2", "3.5", "0.85"],
+      "expected_canonical_field": "weight_lbs",
+      "expected_transform": "parse_decimal_price",
+      "notes": "Shipping package weight in pounds."
+    },
+    {
+      "case_id": "EVAL-25",
+      "supplier_class": "B",
+      "raw_header": "SUPERSEDED_BY_SKU",
+      "sample_values": ["STR-912X", "BRK-1042-R"],
+      "expected_canonical_field": "supersession_part",
+      "expected_transform": "flag_supersession",
+      "notes": "Replacement SKU when original part is superseded."
+    },
+    {
+      "case_id": "EVAL-26",
+      "supplier_class": "D",
+      "raw_header": "XREF_INTERCHANGE",
+      "sample_values": ["18-4510", "PC-92", "D1092"],
+      "expected_canonical_field": "interchange_part",
+      "expected_transform": "normalize_brand_part",
+      "notes": "Competitor / OEM cross-reference interchange part number."
+    },
+    {
+      "case_id": "EVAL-27",
+      "supplier_class": "A",
+      "raw_header": "@generated_at",
+      "sample_values": ["2026-12-10T08:00:00Z"],
+      "expected_canonical_field": "feed_timestamp",
+      "expected_transform": "lift_xml_root_timestamp",
+      "notes": "Root XML timestamp attribute lifted into row context for freshness check."
+    },
+    {
+      "case_id": "EVAL-28",
+      "supplier_class": "C",
+      "raw_header": "fulfillment_dc_code",
+      "sample_values": ["DC-OH-01", "DC-TX-04", "DC-CA-02"],
+      "expected_canonical_field": "warehouse_code",
+      "expected_transform": "trim_whitespace",
+      "notes": "Fulfillment distribution center code."
+    },
+    {
+      "case_id": "EVAL-29",
+      "supplier_class": "D",
+      "raw_header": "INTERNAL_BATCH_ROWNUM",
+      "sample_values": ["00001", "00002", "00003"],
+      "expected_canonical_field": "ignore",
+      "expected_transform": "trim_whitespace",
+      "notes": "ERP export sequence noise column; must be ignored."
+    },
+    {
+      "case_id": "EVAL-30",
+      "supplier_class": "E",
+      "raw_header": "Rep Notes (Do Not Import)",
+      "sample_values": ["Call vendor", "Check bin B4"],
+      "expected_canonical_field": "ignore",
+      "expected_transform": "trim_whitespace",
+      "notes": "Internal spreadsheet note column; must be ignored."
+    },
+    {
+      "case_id": "EVAL-31",
+      "supplier_class": "C",
+      "raw_header": "sku",
+      "sample_values": ["SEN-401", "STR-912", "AP-0000001"],
+      "expected_canonical_field": "part_number",
+      "expected_transform": "normalize_brand_part",
+      "notes": "REST API lowercase sku key."
+    },
+    {
+      "case_id": "EVAL-32",
+      "supplier_class": "B",
+      "raw_header": "EXPORT_TS_UTC",
+      "sample_values": ["2026-12-10T07:30:00Z", "2026-12-10T07:30:01Z"],
+      "expected_canonical_field": "feed_timestamp",
+      "expected_transform": "trim_whitespace",
+      "notes": "ERP row-level UTC export timestamp."
+    }
+  ]
+}

@@ -1,10 +1,12 @@
 """Stdlib CLI entrypoint for the AutoParts.com supplier onboarding pipeline."""
 
 import argparse
+import json
 import sys
 from typing import Sequence
 
 from onboard import PIPELINE_STAGES, __version__
+from onboard.store.db import gc_staging, resolve_data_dir
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -34,6 +36,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     gc_p = subparsers.add_parser("gc", help="Prune old staging artifacts while keeping recent runs.")
     gc_p.add_argument("--keep-last", type=int, default=5, help="Number of recent runs to retain.")
+    gc_p.add_argument("--data-dir", default=None, help="Optional DATA_DIR override.")
 
     explain_p = subparsers.add_parser("explain", help="Explain a gate check, ADR, or domain rule.")
     explain_p.add_argument("topic", nargs="?", default="overview", help="Topic or check ID to explain.")
@@ -55,6 +58,14 @@ def _handle_stub(command: str, args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_gc(args: argparse.Namespace) -> int:
+    data_dir = resolve_data_dir(getattr(args, "data_dir", None))
+    summary = gc_staging(data_dir, keep_last=int(args.keep_last))
+    payload = {"data_dir": str(data_dir), **summary}
+    print(json.dumps(payload, sort_keys=True, ensure_ascii=False))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     parser = _build_parser()
@@ -63,6 +74,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command is None:
         parser.print_help()
         return 0
+
+    if args.command == "gc":
+        return _handle_gc(args)
 
     return _handle_stub(args.command, args)
 

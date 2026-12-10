@@ -1,0 +1,82 @@
+{
+  "schema_version": "1.0",
+  "connector_id": "conn_class_a_nexpart",
+  "supplier_id": "sup_nexpart_midwest",
+  "supplier_name": "Midwest Nexpart Distribution",
+  "supplier_class": "A",
+  "config_version": "1.0.0",
+  "transport": {
+    "type": "sftp",
+    "endpoint": "sftp://feeds.nexpart-midwest.example.com/outbound",
+    "credentials_ref": "env:NEXPART_MIDWEST_SFTP_KEY",
+    "cadence_hours": 4,
+    "stale_after_hours": 12
+  },
+  "intake": {
+    "format": "xml",
+    "encoding": "utf-8",
+    "delimiter": null,
+    "has_header": true,
+    "sheet_name": null,
+    "xml_record_tag": null,
+    "xml_root_timestamp_attr": "generated_at",
+    "json_records_path": null,
+    "max_upload_mb": 50
+  },
+  "mapping": {
+    "field_map": {
+      "part_number": "part_number",
+      "brand": "brand",
+      "qoh": "qoh",
+      "atp": "atp",
+      "unit_price": "unit_price",
+      "core_charge": "core_charge",
+      "description": "description",
+      "aces_fitment_id": "aces_fitment_id",
+      "@generated_at": "feed_timestamp"
+    },
+    "brand_aliases": {
+      "BREMBO NORTH AMERICA": "BREMBO",
+      "ROBERT BOSCH": "BOSCH"
+    },
+    "transforms": [
+      "trim_whitespace",
+      "lift_xml_root_timestamp",
+      "normalize_brand_part",
+      "isolate_core_charge",
+      "compute_atp_buffer",
+      "split_aces_pies"
+    ],
+    "require_human_confirmation_on_unseen": true,
+    "llm_max_sample_rows": 5
+  },
+  "gates": {
+    "gate1": {
+      "max_blank_brand_pct": 2.0,
+      "price_outlier_median_multiple": 10.0,
+      "freshness_mode": "strict",
+      "constant_qty_trap_min_rows": 20,
+      "cliff_to_zero_drop_pct": 80.0,
+      "sku_collapse_drop_pct": 50.0
+    },
+    "gate2": {
+      "min_aces_fitment_coverage_pct": 90.0,
+      "pies_required_fields": ["part_number", "brand", "unit_price", "description"],
+      "atp_safety_buffer": 2,
+      "require_core_charge_isolation": true,
+      "duplicate_brand_sku_policy": "block"
+    }
+  },
+  "sink": {
+    "type": "file",
+    "target_ref": "published/sup_nexpart_midwest/active.json",
+    "require_two_key_approval": true,
+    "retention_keep_last": 5
+  },
+  "metadata": {
+    "active_bottleneck_id": "B-02",
+    "commercial_outcome": "Keep Nexpart XML fitment and ATP stock fresh within 4 hours so high-velocity brake and alternator SKUs convert in YMM search.",
+    "abstraction_rung": 3,
+    "notes": "Uses distinct-child-tag XML scoring and root generated_at lifting."
+  }
+}

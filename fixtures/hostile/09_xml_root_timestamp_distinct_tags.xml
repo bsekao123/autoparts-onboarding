@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nexpart_feed generated_at="2026-12-10T08:00:00Z" supplier_code="NEX-8841">
+  <feed_metadata>
+    <meta><key>batch_seq_01</key></meta>
+    <meta><key>batch_seq_02</key></meta>
+    <meta><key>batch_seq_03</key></meta>
+    <meta><key>batch_seq_04</key></meta>
+    <meta><key>batch_seq_05</key></meta>
+    <meta><key>batch_seq_06</key></meta>
+    <meta><key>batch_seq_07</key></meta>
+    <meta><key>batch_seq_08</key></meta>
+    <meta><key>batch_seq_09</key></meta>
+    <meta><key>batch_seq_10</key></meta>
+    <meta><key>batch_seq_11</key></meta>
+    <meta><key>batch_seq_12</key></meta>
+    <meta><key>batch_seq_13</key></meta>
+    <meta><key>batch_seq_14</key></meta>
+    <meta><key>batch_seq_15</key></meta>
+  </feed_metadata>
+  <catalog>
+    <part>
+      <part_number>ROT-3041</part_number>
+      <brand>BREMBO</brand>
+      <qoh>15</qoh>
+      <atp>13</atp>
+      <unit_price>74.95</unit_price>
+      <core_charge>0.00</core_charge>
+      <description>Vented Front Brake Rotor</description>
+      <aces_fitment_id>ACES-90112</aces_fitment_id>
+    </part>
+    <part>
+      <part_number>ALT-6102</part_number>
+      <brand>DENSO</brand>
+      <qoh>6</qoh>
+      <atp>4</atp>
+      <unit_price>229.00</unit_price>
+      <core_charge>40.00</core_charge>
+      <description>Remanufactured Alternator 130A</description>
+      <aces_fitment_id>ACES-44821</aces_fitment_id>
+    </part>
+    <part>
+      <part_number>PMP-1190</part_number>
+      <brand>AISIN</brand>
+      <qoh>11</qoh>
+      <atp>9</atp>
+      <unit_price>118.50</unit_price>
+      <core_charge>0.00</core_charge>
+      <description>OEM Water Pump Assembly</description>
+      <aces_fitment_id>ACES-77205</aces_fitment_id>
+    </part>
+  </catalog>
+</nexpart_feed>

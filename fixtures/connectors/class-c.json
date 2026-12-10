@@ -1,0 +1,78 @@
+{
+  "schema_version": "1.0",
+  "connector_id": "conn_class_c_rest_api",
+  "supplier_id": "sup_velocity_custom_api",
+  "supplier_name": "Velocity Performance Parts API",
+  "supplier_class": "C",
+  "config_version": "1.0.0",
+  "transport": {
+    "type": "rest",
+    "endpoint": "https://api.velocity-perf.example.com/v2/catalog/export",
+    "credentials_ref": "env:VELOCITY_API_BEARER_TOKEN",
+    "cadence_hours": 2,
+    "stale_after_hours": 8
+  },
+  "intake": {
+    "format": "json",
+    "encoding": "utf-8",
+    "delimiter": null,
+    "has_header": true,
+    "sheet_name": null,
+    "xml_record_tag": null,
+    "xml_root_timestamp_attr": null,
+    "json_records_path": "inventory.items",
+    "max_upload_mb": 50
+  },
+  "mapping": {
+    "field_map": {
+      "sku": "part_number",
+      "brand": "brand",
+      "qoh": "qoh",
+      "atp": "atp",
+      "unit_price": "unit_price",
+      "core_charge": "core_charge",
+      "aces_fitment_id": "aces_fitment_id",
+      "supersession_part": "supersession_part"
+    },
+    "brand_aliases": {},
+    "transforms": [
+      "trim_whitespace",
+      "normalize_brand_part",
+      "parse_decimal_price",
+      "isolate_core_charge",
+      "compute_atp_buffer",
+      "flag_supersession"
+    ],
+    "require_human_confirmation_on_unseen": true,
+    "llm_max_sample_rows": 5
+  },
+  "gates": {
+    "gate1": {
+      "max_blank_brand_pct": 1.0,
+      "price_outlier_median_multiple": 10.0,
+      "freshness_mode": "warn_unverifiable",
+      "constant_qty_trap_min_rows": 20,
+      "cliff_to_zero_drop_pct": 75.0,
+      "sku_collapse_drop_pct": 40.0
+    },
+    "gate2": {
+      "min_aces_fitment_coverage_pct": 80.0,
+      "pies_required_fields": ["part_number", "brand", "unit_price"],
+      "atp_safety_buffer": 1,
+      "require_core_charge_isolation": true,
+      "duplicate_brand_sku_policy": "block"
+    }
+  },
+  "sink": {
+    "type": "file",
+    "target_ref": "published/sup_velocity_custom_api/active.json",
+    "require_two_key_approval": true,
+    "retention_keep_last": 5
+  },
+  "metadata": {
+    "active_bottleneck_id": "B-06",
+    "commercial_outcome": "Coerce mixed numeric/string JSON prices and block null-fitment SKUs before they enter live YMM search.",
+    "abstraction_rung": 4,
+    "notes": "Custom REST JSON feed traversing inventory.items."
+  }
+}

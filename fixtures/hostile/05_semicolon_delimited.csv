@@ -1,0 +1,4 @@
+part_number;brand;qoh;unit_price;core_charge;aces_year;aces_make;aces_model
+BRK-3301;ATE;16;"64,90";"0,00";2020;BMW;330i
+STR-8812;BOSCH;7;"189,50";"35,00";2021;Audi;A4
+SUS-4100;BILSTEIN;11;"129,00";"0,00";2019;Volkswagen;GTI

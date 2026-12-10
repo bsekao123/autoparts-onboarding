@@ -1,0 +1,79 @@
+{
+  "schema_version": "1.0",
+  "connector_id": "conn_class_e_spreadsheet",
+  "supplier_id": "sup_independent_garage_xlsx",
+  "supplier_name": "Summit Independent Auto Parts",
+  "supplier_class": "E",
+  "config_version": "1.0.0",
+  "transport": {
+    "type": "gdrive_edge",
+    "endpoint": "https://drive.google.com/drive/folders/class-e-template-inbox",
+    "credentials_ref": "env:GDRIVE_EDGE_SERVICE_TOKEN",
+    "cadence_hours": 168,
+    "stale_after_hours": 336
+  },
+  "intake": {
+    "format": "xlsx",
+    "encoding": "auto",
+    "delimiter": null,
+    "has_header": true,
+    "sheet_name": "Inventory_2026",
+    "xml_record_tag": null,
+    "xml_root_timestamp_attr": null,
+    "json_records_path": null,
+    "max_upload_mb": 50
+  },
+  "mapping": {
+    "field_map": {
+      "part_number": "part_number",
+      "brand": "brand",
+      "qoh": "qoh",
+      "unit_price": "unit_price",
+      "core_charge": "core_charge",
+      "aces_year": "aces_year",
+      "aces_make": "aces_make",
+      "aces_model": "aces_model",
+      "aces_engine": "aces_engine"
+    },
+    "brand_aliases": {},
+    "transforms": [
+      "trim_whitespace",
+      "normalize_brand_part",
+      "parse_decimal_price",
+      "isolate_core_charge",
+      "coerce_int_qty",
+      "split_aces_pies"
+    ],
+    "require_human_confirmation_on_unseen": true,
+    "llm_max_sample_rows": 5
+  },
+  "gates": {
+    "gate1": {
+      "max_blank_brand_pct": 5.0,
+      "price_outlier_median_multiple": 10.0,
+      "freshness_mode": "warn_unverifiable",
+      "constant_qty_trap_min_rows": 15,
+      "cliff_to_zero_drop_pct": 85.0,
+      "sku_collapse_drop_pct": 50.0
+    },
+    "gate2": {
+      "min_aces_fitment_coverage_pct": 80.0,
+      "pies_required_fields": ["part_number", "brand", "unit_price"],
+      "atp_safety_buffer": 3,
+      "require_core_charge_isolation": true,
+      "duplicate_brand_sku_policy": "block"
+    }
+  },
+  "sink": {
+    "type": "file",
+    "target_ref": "published/sup_independent_garage_xlsx/active.json",
+    "require_two_key_approval": true,
+    "retention_keep_last": 5
+  },
+  "metadata": {
+    "active_bottleneck_id": "B-03",
+    "commercial_outcome": "Onboard low-tech independent retailers via multi-sheet XLSX template with explicit sheet selection and preflight validation.",
+    "abstraction_rung": 4,
+    "notes": "Class E spreadsheet connector targeting Inventory_2026 sheet."
+  }
+}

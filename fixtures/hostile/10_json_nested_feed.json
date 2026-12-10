@@ -1,0 +1,31 @@
+{
+  "export_meta": {
+    "supplier_id": "class-c-custom-api",
+    "generated_at": "2026-12-10T07:45:00Z",
+    "currency": "USD"
+  },
+  "inventory": {
+    "items": [
+      {
+        "sku": "SEN-401",
+        "brand": "NTK",
+        "qoh": 28,
+        "atp": 26,
+        "unit_price": 42.5,
+        "core_charge": "0.00",
+        "aces_fitment_id": "ACES-30011",
+        "supersession_part": null
+      },
+      {
+        "sku": "STR-912",
+        "brand": "ACDELCO",
+        "qoh": 5,
+        "atp": 3,
+        "unit_price": "195.00",
+        "core_charge": 35.0,
+        "aces_fitment_id": null,
+        "supersession_part": "STR-912X"
+      }
+    ]
+  }
+}

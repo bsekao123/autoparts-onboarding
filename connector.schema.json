@@ -1,0 +1,368 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://autoparts.com/schemas/onboard/connector.schema.json",
+  "title": "AutoParts.com Declarative Supplier Connector Configuration",
+  "description": "Config-over-code schema validating all 5 automotive aftermarket supplier classes (Class A Nexpart XML, Class B Major ERP, Class C Custom REST/SFTP API, Class D Legacy Flat File, Class E Independent Retailer Spreadsheet).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "connector_id",
+    "supplier_id",
+    "supplier_name",
+    "supplier_class",
+    "config_version",
+    "transport",
+    "intake",
+    "mapping",
+    "gates",
+    "sink",
+    "metadata"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "connector_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{2,63}$"
+    },
+    "supplier_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{2,63}$"
+    },
+    "supplier_name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 120
+    },
+    "supplier_class": {
+      "type": "string",
+      "enum": ["A", "B", "C", "D", "E"],
+      "description": "A=Nexpart XML, B=Major ERP, C=Custom REST/SFTP API, D=Legacy Flat File, E=Spreadsheet"
+    },
+    "config_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "transport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "cadence_hours", "stale_after_hours"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["upload", "sftp", "rest", "gdrive_edge"]
+        },
+        "endpoint": {
+          "type": ["string", "null"],
+          "description": "Remote host/URL for sftp, rest, or gdrive_edge; null for direct UI/CLI upload."
+        },
+        "credentials_ref": {
+          "type": ["string", "null"],
+          "pattern": "^env:[A-Z][A-Z0-9_]*$",
+          "description": "Environment variable reference only (never plaintext credentials)."
+        },
+        "cadence_hours": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 720
+        },
+        "stale_after_hours": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 2160
+        }
+      }
+    },
+    "intake": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "encoding", "max_upload_mb"],
+      "properties": {
+        "format": {
+          "type": "string",
+          "enum": ["xml", "csv", "tsv", "flat_file", "xlsx", "json"]
+        },
+        "encoding": {
+          "type": "string",
+          "enum": ["auto", "utf-8", "utf-8-sig", "utf-16-le", "utf-16-be", "cp1252"]
+        },
+        "delimiter": {
+          "type": ["string", "null"],
+          "enum": [",", ";", "\t", "|", null]
+        },
+        "has_header": {
+          "type": "boolean",
+          "default": true
+        },
+        "sheet_name": {
+          "type": ["string", "null"],
+          "description": "Explicit sheet selection for .xlsx workbooks; null prompts operator when multi-sheet."
+        },
+        "xml_record_tag": {
+          "type": ["string", "null"],
+          "description": "Optional record element name; when null, scored by distinct child tag count."
+        },
+        "xml_root_timestamp_attr": {
+          "type": ["string", "null"],
+          "description": "Root XML timestamp attribute lifted into row context for freshness verification."
+        },
+        "json_records_path": {
+          "type": ["string", "null"],
+          "description": "Dotted path to array of records inside JSON payloads."
+        },
+        "max_upload_mb": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 250,
+          "default": 50
+        }
+      }
+    },
+    "mapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field_map",
+        "require_human_confirmation_on_unseen",
+        "llm_max_sample_rows"
+      ],
+      "properties": {
+        "field_map": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "part_number",
+              "brand",
+              "qoh",
+              "atp",
+              "unit_price",
+              "core_charge",
+              "list_price",
+              "currency",
+              "description",
+              "gtin",
+              "aces_year",
+              "aces_make",
+              "aces_model",
+              "aces_submodel",
+              "aces_engine",
+              "aces_fitment_id",
+              "pies_category",
+              "weight_lbs",
+              "supersession_part",
+              "interchange_part",
+              "feed_timestamp",
+              "warehouse_code",
+              "ignore"
+            ]
+          }
+        },
+        "brand_aliases": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": {}
+        },
+        "transforms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "strip_bom",
+              "trim_whitespace",
+              "normalize_brand_part",
+              "strip_leading_zeros",
+              "parse_decimal_price",
+              "isolate_core_charge",
+              "compute_atp_buffer",
+              "coerce_int_qty",
+              "split_aces_pies",
+              "lift_xml_root_timestamp",
+              "flag_supersession"
+            ]
+          },
+          "default": []
+        },
+        "require_human_confirmation_on_unseen": {
+          "type": "boolean",
+          "default": true
+        },
+        "llm_max_sample_rows": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "default": 5,
+          "description": "Hard privacy guardrail: never pass more than 5 masked sample rows to optional LLM mapper."
+        }
+      }
+    },
+    "gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gate1", "gate2"],
+      "properties": {
+        "gate1": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "max_blank_brand_pct",
+            "price_outlier_median_multiple",
+            "freshness_mode",
+            "constant_qty_trap_min_rows"
+          ],
+          "properties": {
+            "max_blank_brand_pct": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100,
+              "default": 5.0
+            },
+            "price_outlier_median_multiple": {
+              "type": "number",
+              "minimum": 2.0,
+              "maximum": 100.0,
+              "default": 10.0
+            },
+            "freshness_mode": {
+              "type": "string",
+              "enum": ["strict", "warn_unverifiable"],
+              "default": "warn_unverifiable"
+            },
+            "constant_qty_trap_min_rows": {
+              "type": "integer",
+              "minimum": 5,
+              "default": 20
+            },
+            "cliff_to_zero_drop_pct": {
+              "type": "number",
+              "minimum": 10.0,
+              "maximum": 100.0,
+              "default": 80.0
+            },
+            "sku_collapse_drop_pct": {
+              "type": "number",
+              "minimum": 10.0,
+              "maximum": 100.0,
+              "default": 50.0
+            }
+          }
+        },
+        "gate2": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min_aces_fitment_coverage_pct",
+            "atp_safety_buffer",
+            "require_core_charge_isolation",
+            "duplicate_brand_sku_policy"
+          ],
+          "properties": {
+            "min_aces_fitment_coverage_pct": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100,
+              "default": 80.0
+            },
+            "pies_required_fields": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": ["part_number", "brand", "unit_price"]
+            },
+            "atp_safety_buffer": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 2
+            },
+            "require_core_charge_isolation": {
+              "type": "boolean",
+              "default": true
+            },
+            "duplicate_brand_sku_policy": {
+              "type": "string",
+              "enum": ["block", "warn"],
+              "default": "block"
+            }
+          }
+        }
+      }
+    },
+    "sink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "require_two_key_approval", "retention_keep_last"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["file", "rest_api", "sftp"]
+        },
+        "target_ref": {
+          "type": ["string", "null"]
+        },
+        "require_two_key_approval": {
+          "type": "boolean",
+          "const": true
+        },
+        "retention_keep_last": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 5
+        }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["active_bottleneck_id", "commercial_outcome", "abstraction_rung"],
+      "properties": {
+        "active_bottleneck_id": {
+          "type": "string",
+          "pattern": "^[BF]-[0-9]{2}$"
+        },
+        "commercial_outcome": {
+          "type": "string",
+          "minLength": 10
+        },
+        "abstraction_rung": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "supplier_class": { "const": "A" } }
+      },
+      "then": {
+        "properties": {
+          "intake": { "properties": { "format": { "const": "xml" } } }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "supplier_class": { "const": "E" } }
+      },
+      "then": {
+        "properties": {
+          "intake": { "properties": { "format": { "enum": ["xlsx", "csv"] } } }
+        }
+      }
+    }
+  ]
+}

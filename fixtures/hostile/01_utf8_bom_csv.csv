@@ -1,0 +1,4 @@
+﻿part_number,brand,qoh,atp,unit_price,core_charge,aces_year,aces_make,aces_model
+BRK-1042,BREMBO,24,22,89.50,0.00,2021,Toyota,Camry
+ALT-5501,BOSCH,8,6,214.00,45.00,2020,Honda,Civic
+FLT-8820,FRAM,120,115,12.75,0.00,2022,Ford,F-150

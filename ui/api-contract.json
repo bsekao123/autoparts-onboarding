@@ -1,0 +1,405 @@
+{
+  "contract_version": "1.0.0",
+  "service": "autoparts-onboard-api",
+  "description": "Locked HTTP REST & Server-Sent Events (SSE) API contract between the thin AutoParts.com Web UI (ui/) and the Python pipeline server (onboard/server/). Zero validation or gate logic is duplicated in browser JS.",
+  "determinism_guarantees": {
+    "http_cli_parity": "HTTP run endpoints invoke the exact Python engine functions used by CLI `onboard run` and emit byte-identical verdicts and reports.",
+    "sse_ordering": "All SSE stage events are strictly ordered by monotonic `seq_num` per `run_id`.",
+    "upload_cap_bytes": 52428800,
+    "llm_masked_sample_row_cap": 5,
+    "finding_sample_row_cap_per_check": 500
+  },
+  "endpoints": [
+    {
+      "id": "health",
+      "method": "GET",
+      "path": "/api/health",
+      "description": "Service health, SQLite WAL status, and active schema user_version.",
+      "response_200": {
+        "status": "ok",
+        "sqlite_journal_mode": "wal",
+        "schema_user_version": "integer",
+        "data_dir_isolated": "boolean",
+        "llm_enabled": "boolean"
+      }
+    },
+    {
+      "id": "upload_feed",
+      "method": "POST",
+      "path": "/api/uploads",
+      "content_type": "multipart/form-data",
+      "description": "Stream raw supplier file in 64 KB chunks up to 50 MB, deduplicate by SHA-256 to Tier 1 blob storage, detect wire encoding/format, and enumerate sheets for .xlsx workbooks.",
+      "request_fields": {
+        "file": "binary (required, max 52428800 bytes)",
+        "supplier_id": "string (required)"
+      },
+      "response_201": {
+        "blob_sha256": "string (64-char lowercase hex)",
+        "filename": "string",
+        "byte_size": "integer",
+        "deduplicated": "boolean",
+        "detected_format": "xml|csv|tsv|flat_file|xlsx|json",
+        "detected_encoding": "string",
+        "sheets": "array<string> (non-empty for .xlsx; prompts operator when length > 1)",
+        "requires_sheet_selection": "boolean"
+      },
+      "error_codes": [400, 413, 415]
+    },
+    {
+      "id": "create_run",
+      "method": "POST",
+      "path": "/api/runs",
+      "content_type": "application/json",
+      "description": "Start a 6-stage deterministic onboarding run on an uploaded content-addressed blob.",
+      "request_body": {
+        "supplier_id": "string (required)",
+        "connector_id": "string (required)",
+        "blob_sha256": "string (required)",
+        "filename": "string (required)",
+        "selected_sheet": "string|null (required when .xlsx has >1 sheet)",
+        "confirmed_mappings": "object<string,string>|null",
+        "actor": "string (default: operator)"
+      },
+      "response_202": {
+        "run_id": "string",
+        "status": "RUNNING|AWAITING_MAPPING_CONFIRMATION",
+        "events_url": "/api/runs/{run_id}/events",
+        "unseen_headers": "array<$defs.UnseenMappingProposal>"
+      },
+      "error_codes": [400, 404, 409, 422]
+    },
+    {
+      "id": "get_run",
+      "method": "GET",
+      "path": "/api/runs/{run_id}",
+      "description": "Retrieve run verdict, Gate 1/2 counters, ACES/PIES fitment coverage, SPC anomaly counts, and mapping memory telemetry.",
+      "response_200": {
+        "run_id": "string",
+        "supplier_id": "string",
+        "connector_id": "string",
+        "config_version": "string",
+        "input_sha256": "string",
+        "status": "RUNNING|AWAITING_MAPPING_CONFIRMATION|COMPLETED|HELD|PUBLISHED|ROLLED_BACK|FAILED",
+        "verdict": "PASS|WARN|BLOCK|null",
+        "gate1_critical": "integer",
+        "gate1_warnings": "integer",
+        "gate2_critical": "integer",
+        "gate2_warnings": "integer",
+        "fitment_coverage_pct": "number|null",
+        "spc_anomaly_count": "integer",
+        "mapping_memory_hit_rate": "number",
+        "llm_calls": "integer",
+        "started_at": "string (ISO-8601 UTC)",
+        "finished_at": "string|null"
+      },
+      "error_codes": [404]
+    },
+    {
+      "id": "stream_run_events",
+      "method": "GET",
+      "path": "/api/runs/{run_id}/events",
+      "content_type": "text/event-stream",
+      "description": "Live SSE progress across the 6 pipeline stages (intake -> map -> gate1 -> normalise -> gate2 -> publish) ordered by monotonic seq_num.",
+      "sse_event_types": [
+        "stage_started",
+        "stage_completed",
+        "mapping_confirmation_required",
+        "gate_evaluated",
+        "run_completed",
+        "run_failed"
+      ],
+      "event_data_schema": "$defs.StageEvent",
+      "error_codes": [404]
+    },
+    {
+      "id": "confirm_mappings",
+      "method": "POST",
+      "path": "/api/runs/{run_id}/mappings/confirm",
+      "content_type": "application/json",
+      "description": "Mandatory human confirmation for unseen headers before Gate 2 executes; persists approved mappings into mapping_memory.",
+      "request_body": {
+        "approved_by": "string (required, non-system human operator)",
+        "mappings": "object<string,string> (raw_header -> canonical_field)",
+        "save_to_memory": "boolean (default: true)"
+      },
+      "response_200": {
+        "run_id": "string",
+        "confirmed_count": "integer",
+        "status": "RUNNING|COMPLETED"
+      },
+      "error_codes": [400, 404, 409]
+    },
+    {
+      "id": "get_findings",
+      "method": "GET",
+      "path": "/api/runs/{run_id}/findings",
+      "description": "Gate 1 & Gate 2 line-level findings (capped at 500 sample rows per check with exact total_failure_count), dedicated SPC Anomaly Badges, and ACES/PIES coverage breakdown.",
+      "response_200": {
+        "run_id": "string",
+        "verdict": "PASS|WARN|BLOCK",
+        "gate1_findings": "array<$defs.GateFinding>",
+        "gate2_findings": "array<$defs.GateFinding>",
+        "spc_anomaly_badges": "array<$defs.SpcAnomalyBadge>",
+        "aces_pies_coverage": {
+          "total_skus": "integer",
+          "skus_with_aces_fitment": "integer",
+          "aces_fitment_coverage_pct": "number",
+          "pies_complete_skus": "integer",
+          "pies_completeness_pct": "number",
+          "gate2_only_findings": "array<$defs.GateFinding>"
+        }
+      },
+      "error_codes": [404]
+    },
+    {
+      "id": "get_one_email_diagnostic",
+      "method": "GET",
+      "path": "/api/runs/{run_id}/one-email",
+      "description": "One-Email Rule diagnostic bundling all Gate 1 line-numbered defects, SPC warnings, and Gate 2 ACES/PIES fitment requirements into a single copy-ready supplier message.",
+      "response_200": "$defs.OneEmailDiagnostic",
+      "error_codes": [404]
+    },
+    {
+      "id": "publish_run",
+      "method": "POST",
+      "path": "/api/runs/{run_id}/publish",
+      "content_type": "application/json",
+      "description": "Two-key idempotent publish (requires Gate PASS/WARN_APPROVED + human operator approval + idempotency_key). Returns Forensic Audit Receipt.",
+      "request_body": {
+        "idempotency_key": "string (required)",
+        "approved_by": "string (required, non-system human operator)"
+      },
+      "response_200": "$defs.ForensicAuditReceipt",
+      "error_codes": [400, 404, 409, 422]
+    },
+    {
+      "id": "hold_run",
+      "method": "POST",
+      "path": "/api/runs/{run_id}/hold",
+      "content_type": "application/json",
+      "description": "Explicitly place a run on hold with audit rationale and link to One-Email Diagnostic.",
+      "request_body": {
+        "approved_by": "string (required)",
+        "reason": "string (required)"
+      },
+      "response_200": {
+        "run_id": "string",
+        "status": "HELD",
+        "receipt": "$defs.ForensicAuditReceipt",
+        "one_email_url": "/api/runs/{run_id}/one-email"
+      },
+      "error_codes": [400, 404, 409]
+    },
+    {
+      "id": "get_receipt",
+      "method": "GET",
+      "path": "/api/runs/{run_id}/receipt",
+      "description": "Downloadable immutable Forensic Audit Receipt capturing who, what, input_sha256, config_version, snapshot_id, and rollback eligibility.",
+      "response_200": "$defs.ForensicAuditReceipt",
+      "error_codes": [404]
+    },
+    {
+      "id": "rollback_snapshot",
+      "method": "POST",
+      "path": "/api/snapshots/{snapshot_id}/rollback",
+      "content_type": "application/json",
+      "description": "One-click idempotent snapshot rollback restoring active supplier catalogue to target_snapshot_id and appending a hash-chained audit record.",
+      "request_body": {
+        "approved_by": "string (required, non-system human operator)",
+        "reason": "string (optional)"
+      },
+      "response_200": {
+        "rollback_snapshot_id": "string",
+        "target_snapshot_id": "string",
+        "supplier_id": "string",
+        "restored_sku_count": "integer",
+        "receipt_sha256": "string",
+        "approved_by": "string",
+        "created_at": "string (ISO-8601 UTC)"
+      },
+      "error_codes": [400, 404, 409]
+    },
+    {
+      "id": "download_class_e_template",
+      "method": "GET",
+      "path": "/api/templates/class-e",
+      "content_type": "text/csv",
+      "description": "Downloadable Class-E standard independent-retailer spreadsheet template paired with Zero-Upload Client-Side Preflight Mode.",
+      "response_200": "CSV/XLSX template attachment"
+    },
+    {
+      "id": "ops_metrics",
+      "method": "GET",
+      "path": "/api/ops/metrics",
+      "description": "Live KPI telemetry mirroring CLI `onboard metrics`, including mapping_memory_hit_rate and llm_calls_per_onboarding.",
+      "response_200": {
+        "total_runs": "integer",
+        "first_pass_defect_catch_rate": "number",
+        "mapping_memory_hit_rate": "number",
+        "llm_calls_per_onboarding": "number",
+        "custom_code_ratio": "number",
+        "published_snapshots": "integer"
+      }
+    },
+    {
+      "id": "ops_queue",
+      "method": "GET",
+      "path": "/api/ops/queue",
+      "description": "Supplier WIP queue and stage limits mirroring CLI `onboard queue`.",
+      "response_200": {
+        "wip_limit": "integer",
+        "active_runs": "array<object>",
+        "held_runs": "array<object>"
+      }
+    },
+    {
+      "id": "ops_bottlenecks",
+      "method": "GET",
+      "path": "/api/ops/bottlenecks",
+      "description": "Active cohort bottlenecks ranked by volume * wait_time across operator/supplier/system/engineering/approval clocks.",
+      "response_200": {
+        "active_bottleneck_id": "string",
+        "ranked_bottlenecks": "array<object>"
+      }
+    }
+  ],
+  "$defs": {
+    "StageEvent": {
+      "type": "object",
+      "required": ["run_id", "seq_num", "stage", "status", "clock_owner", "created_at", "payload"],
+      "properties": {
+        "run_id": { "type": "string" },
+        "seq_num": { "type": "integer", "minimum": 1 },
+        "stage": { "type": "string", "enum": ["intake", "map", "gate1", "normalise", "gate2", "publish"] },
+        "status": { "type": "string", "enum": ["started", "completed", "awaiting_input", "held", "failed"] },
+        "clock_owner": { "type": "string", "enum": ["operator", "supplier", "system", "engineering", "approval"] },
+        "wait_seconds": { "type": "number", "minimum": 0 },
+        "created_at": { "type": "string" },
+        "payload": { "type": "object" }
+      }
+    },
+    "UnseenMappingProposal": {
+      "type": "object",
+      "required": ["raw_header", "proposed_field", "confidence", "source", "masked_samples"],
+      "properties": {
+        "raw_header": { "type": "string" },
+        "proposed_field": { "type": ["string", "null"] },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "source": { "type": "string", "enum": ["mapping_memory", "alias_heuristic", "llm_proposal", "unmapped"] },
+        "masked_samples": {
+          "type": "array",
+          "maxItems": 5,
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "GateFinding": {
+      "type": "object",
+      "required": ["gate", "check_id", "severity", "category", "message", "total_failure_count", "is_capped"],
+      "properties": {
+        "gate": { "type": "string", "enum": ["gate1", "gate2"] },
+        "check_id": { "type": "string" },
+        "severity": { "type": "string", "enum": ["CRITICAL", "WARNING", "INFO"] },
+        "category": { "type": "string", "enum": ["schema", "spc_anomaly", "fitment", "freshness", "encoding"] },
+        "line_number": { "type": ["integer", "null"] },
+        "sku": { "type": ["string", "null"] },
+        "message": { "type": "string" },
+        "sample_value": { "type": ["string", "null"] },
+        "total_failure_count": { "type": "integer", "minimum": 1 },
+        "is_capped": { "type": "boolean" }
+      }
+    },
+    "SpcAnomalyBadge": {
+      "type": "object",
+      "required": ["check_id", "label", "severity", "metric_value", "threshold", "affected_skus"],
+      "properties": {
+        "check_id": {
+          "type": "string",
+          "enum": ["spc.price_outlier_10x", "spc.cliff_to_zero", "spc.constant_qty_trap", "spc.sku_collapse", "spc.distribution_drift"]
+        },
+        "label": { "type": "string" },
+        "severity": { "type": "string", "enum": ["CRITICAL", "WARNING"] },
+        "metric_value": { "type": "number" },
+        "threshold": { "type": "number" },
+        "affected_skus": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "OneEmailDiagnostic": {
+      "type": "object",
+      "required": [
+        "run_id",
+        "supplier_id",
+        "input_sha256",
+        "verdict",
+        "subject",
+        "body_text",
+        "body_markdown",
+        "gate1_defect_count",
+        "gate2_defect_count",
+        "aces_fitment_coverage_pct",
+        "spc_anomalies",
+        "copy_ready"
+      ],
+      "properties": {
+        "run_id": { "type": "string" },
+        "supplier_id": { "type": "string" },
+        "input_sha256": { "type": "string" },
+        "verdict": { "type": "string", "enum": ["PASS", "WARN", "BLOCK"] },
+        "subject": { "type": "string" },
+        "body_text": { "type": "string" },
+        "body_markdown": { "type": "string" },
+        "gate1_defect_count": { "type": "integer", "minimum": 0 },
+        "gate2_defect_count": { "type": "integer", "minimum": 0 },
+        "aces_fitment_coverage_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "spc_anomalies": { "type": "array", "items": { "$ref": "#/$defs/SpcAnomalyBadge" } },
+        "copy_ready": { "type": "boolean", "const": true }
+      }
+    },
+    "ForensicAuditReceipt": {
+      "type": "object",
+      "required": [
+        "run_id",
+        "snapshot_id",
+        "supplier_id",
+        "who",
+        "what",
+        "status",
+        "idempotency_key",
+        "idempotent_replay",
+        "input_sha256",
+        "config_version",
+        "sku_count",
+        "receipt_sha256",
+        "parent_snapshot_id",
+        "rollback_available",
+        "created_at"
+      ],
+      "properties": {
+        "run_id": { "type": "string" },
+        "snapshot_id": { "type": "string" },
+        "supplier_id": { "type": "string" },
+        "who": { "type": "string" },
+        "what": { "type": "string", "enum": ["STAGE", "PUBLISH", "HOLD", "ROLLBACK"] },
+        "status": { "type": "string" },
+        "idempotency_key": { "type": ["string", "null"] },
+        "idempotent_replay": { "type": "boolean" },
+        "input_sha256": { "type": "string" },
+        "config_version": { "type": "string" },
+        "sku_count": { "type": "integer", "minimum": 0 },
+        "receipt_sha256": { "type": "string" },
+        "parent_snapshot_id": { "type": ["string", "null"] },
+        "rollback_available": { "type": "boolean" },
+        "created_at": { "type": "string" }
+      }
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "required": ["error_code", "message"],
+      "properties": {
+        "error_code": { "type": "string" },
+        "message": { "type": "string" },
+        "details": { "type": "object" }
+      }
+    }
+  }
+}

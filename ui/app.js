@@ -287,16 +287,21 @@
       : `<span class="muted">No SPC anomalies detected.</span>`;
 
     $("#findings-tbody").innerHTML = [...(f.gate1_findings || []), ...(f.gate2_findings || [])]
-      .map(
-        (r) =>
-          `<tr><td>${esc(r.gate)}</td><td>${esc(r.line_number ?? "-")}</td><td>${esc(
-            r.sku ?? "-"
-          )}</td><td><code>${esc(r.check_id)}</code></td><td><span class="${
+      .map((r) => {
+        const skuCell = r.sku
+          ? `<button type="button" class="btn-link-sku" data-explain-sku="${esc(r.sku)}" data-supplier-id="${esc(
+              run.supplier_id || ""
+            )}" data-run-id="${esc(run.run_id || "")}">${esc(r.sku)}</button>`
+          : "-";
+        return (
+          `<tr><td>${esc(r.gate)}</td><td>${esc(r.line_number ?? "-")}</td><td>${skuCell}</td>` +
+          `<td><code>${esc(r.check_id)}</code></td><td><span class="${
             r.severity === "CRITICAL" ? "badge-err" : "badge-warn"
           }">${esc(r.severity)}</span></td><td>${esc(r.category)}</td><td>${esc(r.message)}</td><td>${esc(
             r.total_failure_count
           )}${r.is_capped ? " (capped)" : ""}</td></tr>`
-      )
+        );
+      })
       .join("");
 
     if (mail) {
@@ -445,29 +450,196 @@
     updateHeaderTelemetry();
 
     const kv = (el, obj) => {
+      if (!el) return;
       el.innerHTML = Object.entries(obj)
         .map(
           ([k, v]) =>
             `<div><span>${esc(k)}</span><strong>${esc(
-              typeof v === "object" ? JSON.stringify(v) : v
+              typeof v === "object" && v !== null ? JSON.stringify(v) : v
             )}</strong></div>`
         )
         .join("");
     };
     kv($("#ops-metrics-box"), {
-      ...m,
+      total_runs: m.total_runs ?? 0,
       mapping_memory_hit_rate: `${((m.mapping_memory_hit_rate || 0) * 100).toFixed(1)}%`,
-      llm_calls_per_onboarding: m.llm_calls_per_onboarding,
+      llm_calls_per_onboarding: m.llm_calls_per_onboarding ?? 0,
+      first_pass_defect_catch_rate: `${((m.first_pass_defect_catch_rate || 0) * 100).toFixed(1)}%`,
+      custom_code_ratio: m.custom_code_ratio ?? 0,
+      aces_fitment_coverage_pct: `${m.aces_fitment_coverage_pct ?? 0}%`,
+      published_snapshots: m.published_snapshots ?? 0,
     });
+
+    const gg = m.goodhart_guards || {};
+    const ggStatus = gg.overall_status || "ENFORCED";
+    const ggBadgeCls = ggStatus === "ENFORCED" ? "badge-pass" : "badge-violation";
+    const guardsList = Array.isArray(gg.guards) ? gg.guards : [];
+    const ggBox = $("#ops-goodhart-box");
+    if (ggBox) {
+      ggBox.innerHTML =
+        `<div class="goodhart-header"><span>Goodhart Guards</span><span class="${ggBadgeCls}">${esc(
+          ggStatus
+        )}</span></div>` +
+        `<div class="goodhart-list">${
+          guardsList.length
+            ? guardsList
+                .map(
+                  (g) =>
+                    `<span class="${g.status === "PASS" ? "badge-pass" : "badge-violation"}" title="${esc(
+                      g.details || g.rule || ""
+                    )}">${esc(g.id)}: ${esc(g.status)}</span>`
+                )
+                .join("")
+            : '<span class="muted">No guard telemetry reported.</span>'
+        }</div>`;
+    }
+
+    const activeRuns = q.active_runs || [];
+    const heldRuns = q.held_runs || [];
     kv($("#ops-queue-box"), {
-      wip_limit: q.wip_limit,
-      active_runs: (q.active_runs || []).length,
-      held_runs: (q.held_runs || []).length,
+      wip_limit: q.wip_limit ?? 0,
+      active_runs: q.active_count ?? activeRuns.length,
+      held_runs: q.held_count ?? heldRuns.length,
+      wip_utilization_pct: `${q.wip_utilization_pct ?? 0}%`,
+      wip_exceeded: q.wip_exceeded ? "YES" : "NO",
     });
+
+    const queueRunsEl = $("#ops-queue-runs");
+    if (queueRunsEl) {
+      const combinedRuns = [...activeRuns, ...heldRuns];
+      queueRunsEl.innerHTML = combinedRuns.length
+        ? `<table class="data-table"><thead><tr><th>Run ID</th><th>Supplier</th><th>Status</th><th>Verdict</th></tr></thead><tbody>${combinedRuns
+            .map(
+              (r) =>
+                `<tr><td><code>${esc(r.run_id)}</code></td><td>${esc(r.supplier_id)}</td><td>${esc(
+                  r.status
+                )}</td><td>${esc(r.verdict || "PENDING")}</td></tr>`
+            )
+            .join("")}</tbody></table>`
+        : '<span class="muted">No active or held runs in queue.</span>';
+    }
+
     kv($("#ops-bottlenecks-box"), {
       active_bottleneck_id: b.active_bottleneck_id || "none",
-      top_ranked: (b.ranked_bottlenecks || []).slice(0, 3),
     });
+
+    const btlTableEl = $("#ops-bottlenecks-table");
+    if (btlTableEl) {
+      const ranked = b.ranked_bottlenecks || [];
+      btlTableEl.innerHTML = ranked.length
+        ? `<table class="data-table"><thead><tr><th>ID</th><th>Clock</th><th>Vol</th><th>Wait (h)</th><th>Score</th></tr></thead><tbody>${ranked
+            .map(
+              (r) =>
+                `<tr><td><code>${esc(r.bottleneck_id)}</code></td><td>${esc(r.clock_owner)}</td><td>${esc(
+                  r.volume
+                )}</td><td>${esc(r.wait_hours)}</td><td>${esc(r.score)}</td></tr>`
+            )
+            .join("")}</tbody></table>`
+        : '<span class="muted">No cohort bottlenecks ranked.</span>';
+    }
+  }
+
+  async function runStagingGc() {
+    const raw = $("#gc-keep-last")?.value ?? "5";
+    const keepLast = Number.parseInt(raw, 10);
+    if (!Number.isInteger(keepLast) || keepLast < 0) {
+      setStatus("#ops-gc-status", "Error: keep_last must be a non-negative integer.", true);
+      return;
+    }
+    setStatus("#ops-gc-status", `Running staging GC (keep_last=${keepLast})...`);
+    try {
+      const res = await api("/api/ops/gc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keep_last: keepLast }),
+      });
+      const wal = res.wal_checkpoint ? JSON.stringify(res.wal_checkpoint) : "ok";
+      setStatus(
+        "#ops-gc-status",
+        `GC complete · kept: ${res.kept ?? 0}, removed: ${res.removed ?? 0} · WAL checkpoint: ${wal}`
+      );
+      loadOps().catch(() => {});
+    } catch (e) {
+      setStatus("#ops-gc-status", `GC failed: ${e.message}`, true);
+    }
+  }
+
+  async function explainSkuLineage() {
+    const supplier = ($("#explain-supplier")?.value || "").trim();
+    const sku = ($("#explain-sku")?.value || "").trim();
+    const runId = ($("#explain-run-id")?.value || "").trim();
+    if (!supplier || !sku) {
+      setStatus("#explain-status", "Error: Both Supplier ID and SKU are required.", true);
+      return;
+    }
+    const qs = runId ? `?run_id=${encodeURIComponent(runId)}` : "";
+    const url = `/api/explain/${encodeURIComponent(supplier)}/${encodeURIComponent(sku)}${qs}`;
+    setStatus("#explain-status", `Tracing lineage for ${supplier} / ${sku}...`);
+    try {
+      const data = await api(url);
+      setStatus(
+        "#explain-status",
+        `Lineage loaded · Run ${data.run_id} · Config ${data.config_version || "—"}`
+      );
+      const intake = data.intake || {};
+      const mapping = data.mapping || {};
+      const g1 = data.gate1 || {};
+      const norm = data.normalise || {};
+      const g2 = data.gate2 || {};
+      const pub = data.publish || {};
+      const snap = pub.latest_snapshot || pub.active_supplier_snapshot;
+      $("#explain-result").innerHTML = `<div class="lineage-grid">
+        <div class="lineage-stage">
+          <h3>1. Intake Blob</h3>
+          <div>File: <strong>${esc(intake.input_filename || "—")}</strong></div>
+          <div>SHA-256: <code>${esc(intake.input_sha256 || "—")}</code></div>
+          <div>Line: <strong>${esc(intake.source_line_number ?? "—")}</strong> (sheet: ${esc(
+            intake.selected_sheet || "—"
+          )})</div>
+          <pre class="code-box">${esc(intake.raw_line_excerpt || "(no excerpt)")}</pre>
+        </div>
+        <div class="lineage-stage">
+          <h3>2. Mapping</h3>
+          <div>Memory hits: <strong>${esc(mapping.mapping_memory_hits ?? 0)} / ${esc(
+            mapping.mapping_total_headers ?? 0
+          )}</strong></div>
+          <div>LLM calls: <strong>${esc(mapping.llm_calls ?? 0)}</strong></div>
+          <pre class="code-box">${esc(JSON.stringify(mapping.field_map || {}, null, 2))}</pre>
+        </div>
+        <div class="lineage-stage">
+          <h3>3. Gate 1</h3>
+          <div>Verdict: <strong>${esc(g1.verdict || "—")}</strong></div>
+          <div>Critical: ${esc(g1.critical_count ?? 0)} · Warn: ${esc(g1.warning_count ?? 0)} · SPC: ${esc(
+            g1.spc_anomaly_count ?? 0
+          )}</div>
+          <div>Findings: <strong>${esc((g1.findings || []).length)}</strong></div>
+        </div>
+        <div class="lineage-stage">
+          <h3>4. Normalise</h3>
+          <div>SKU: <code>${esc(norm.sku || data.query_sku)}</code></div>
+          <div>Brand: ${esc(norm.brand_raw || "—")} &rarr; <strong>${esc(norm.brand_norm || "—")}</strong></div>
+          <div>QOH / ATP: <strong>${esc(norm.qoh ?? "—")} / ${esc(norm.atp ?? "—")}</strong></div>
+          <div>Price / Core: <strong>$${esc(norm.unit_price ?? "—")} / $${esc(norm.core_charge ?? "0")}</strong></div>
+        </div>
+        <div class="lineage-stage">
+          <h3>5. Gate 2 (ACES/PIES)</h3>
+          <div>Verdict: <strong>${esc(g2.verdict || "—")}</strong></div>
+          <div>Has Fitment: <strong>${g2.has_fitment ? "YES" : "NO"}</strong> (Run ACES: ${esc(
+            g2.run_aces_fitment_coverage_pct ?? 0
+          )}%)</div>
+          <div>ACES: <code>${esc(JSON.stringify(g2.aces_fitment || null))}</code></div>
+        </div>
+        <div class="lineage-stage">
+          <h3>6. Publish Snapshot</h3>
+          <div>Run Status: <strong>${esc(pub.run_status || "—")}</strong> (${esc(pub.run_verdict || "—")})</div>
+          <div>Snapshot: <code>${esc(snap?.snapshot_id || "none")}</code></div>
+          <div>Receipt SHA-256: <code>${esc(pub.receipt_sha256 || "—")}</code></div>
+        </div>
+      </div>`;
+    } catch (e) {
+      setStatus("#explain-status", `Lineage lookup failed: ${e.message}`, true);
+      $("#explain-result").innerHTML = `<span class="muted">No lineage found for ${esc(supplier)} / ${esc(sku)}.</span>`;
+    }
   }
 
   window.addEventListener("hashchange", () => setTab(window.location.hash.slice(1)));
@@ -493,6 +665,23 @@
   $("#btn-download-receipt").addEventListener("click", downloadReceipt);
   $("#btn-rollback").addEventListener("click", rollbackSnapshot);
   $("#btn-refresh-ops").addEventListener("click", () => loadOps().catch(() => {}));
+  $("#btn-run-gc")?.addEventListener("click", runStagingGc);
+  $("#btn-explain-sku")?.addEventListener("click", explainSkuLineage);
+  $("#explain-sku")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") explainSkuLineage();
+  });
+  $("#findings-tbody")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-explain-sku]");
+    if (!btn) return;
+    const sku = btn.dataset.explainSku || "";
+    const sup = btn.dataset.supplierId || $("#preset-select").value.split("|")[0];
+    const rid = btn.dataset.runId || st.runId || "";
+    if ($("#explain-supplier")) $("#explain-supplier").value = sup;
+    if ($("#explain-sku")) $("#explain-sku").value = sku;
+    if ($("#explain-run-id")) $("#explain-run-id").value = rid;
+    setTab("ops");
+    explainSkuLineage();
+  });
 
   loadTokensAndHealth();
   setTab(window.location.hash.slice(1) || "upload");

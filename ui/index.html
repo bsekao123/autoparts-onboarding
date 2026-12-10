@@ -178,16 +178,58 @@
       </div>
       <div class="grid-3">
         <article class="card">
-          <h2>KPI Metrics</h2>
+          <h2>KPI Metrics &amp; Goodhart Guards</h2>
           <div id="ops-metrics-box" class="kv-list"></div>
+          <div id="ops-goodhart-box" class="goodhart-box">
+            <span class="muted">Loading Goodhart Guards...</span>
+          </div>
         </article>
         <article class="card">
           <h2>WIP Queue</h2>
           <div id="ops-queue-box" class="kv-list"></div>
+          <div id="ops-queue-runs" class="ops-table-wrap"></div>
         </article>
         <article class="card">
-          <h2>Active Bottlenecks</h2>
+          <h2>Cohort Bottlenecks</h2>
           <div id="ops-bottlenecks-box" class="kv-list"></div>
+          <div id="ops-bottlenecks-table" class="ops-table-wrap"></div>
+        </article>
+      </div>
+
+      <div class="grid-2">
+        <article class="card">
+          <h2>Staging GC (<code>onboard gc</code>)</h2>
+          <p class="muted">Prune old staging artifacts while retaining the most recent runs and truncating SQLite WAL.</p>
+          <div class="row-inline">
+            <label for="gc-keep-last">Keep Last Runs
+              <input id="gc-keep-last" type="number" min="0" value="5">
+            </label>
+            <button id="btn-run-gc" type="button" class="btn-secondary">Run Staging GC</button>
+          </div>
+          <div id="ops-gc-status" class="status-box" role="status" aria-live="polite"></div>
+        </article>
+
+        <article class="card">
+          <h2>End-to-End SKU Lineage Lookup (<code>onboard explain</code>)</h2>
+          <p class="muted">Trace any staged SKU from content-addressed Tier 1 <code>.blob</code> &amp; source line through Gate 1, Normalise, Gate 2 ACES/PIES fitment, and Publish Snapshot.</p>
+          <div class="grid-3">
+            <label for="explain-supplier">Supplier ID
+              <input id="explain-supplier" type="text" value="sup_nexpart_midwest" placeholder="e.g. sup_nexpart_midwest">
+            </label>
+            <label for="explain-sku">SKU / Part Number
+              <input id="explain-sku" type="text" placeholder="e.g. BOSCH:SPK4410">
+            </label>
+            <label for="explain-run-id">Run ID (optional)
+              <input id="explain-run-id" type="text" placeholder="Latest run if blank">
+            </label>
+          </div>
+          <div class="actions">
+            <button id="btn-explain-sku" type="button" class="btn-primary">Trace SKU Lineage</button>
+          </div>
+          <div id="explain-status" class="status-box" role="status" aria-live="polite"></div>
+          <div id="explain-result" class="lineage-result">
+            <span class="muted">Enter a supplier and SKU (or click a SKU in Gate 1/2 Findings) to inspect end-to-end lineage.</span>
+          </div>
         </article>
       </div>
     </section>

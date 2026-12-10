@@ -231,14 +231,17 @@
       "id": "ops_metrics",
       "method": "GET",
       "path": "/api/ops/metrics",
-      "description": "Live KPI telemetry mirroring CLI `onboard metrics`, including mapping_memory_hit_rate and llm_calls_per_onboarding.",
+      "description": "Live KPI telemetry mirroring CLI `onboard metrics`, including mapping_memory_hit_rate, llm_calls_per_onboarding, aces_fitment_coverage_pct, goodhart_guards, and kpi_targets.",
       "response_200": {
         "total_runs": "integer",
         "first_pass_defect_catch_rate": "number",
         "mapping_memory_hit_rate": "number",
         "llm_calls_per_onboarding": "number",
         "custom_code_ratio": "number",
-        "published_snapshots": "integer"
+        "published_snapshots": "integer",
+        "aces_fitment_coverage_pct": "number",
+        "goodhart_guards": "object",
+        "kpi_targets": "object"
       }
     },
     {
@@ -249,7 +252,12 @@
       "response_200": {
         "wip_limit": "integer",
         "active_runs": "array<object>",
-        "held_runs": "array<object>"
+        "held_runs": "array<object>",
+        "active_count": "integer",
+        "held_count": "integer",
+        "wip_utilization_pct": "number",
+        "wip_exceeded": "boolean",
+        "recent_runs": "array<object>"
       }
     },
     {
@@ -261,6 +269,33 @@
         "active_bottleneck_id": "string",
         "ranked_bottlenecks": "array<object>"
       }
+    },
+    {
+      "id": "ops_gc",
+      "method": "POST",
+      "path": "/api/ops/gc",
+      "content_type": "application/json",
+      "description": "Prune old staging artifacts keeping the most recent N runs and run WAL checkpoint truncate.",
+      "request_body": {
+        "keep_last": "integer (optional, default: 5, >= 0)"
+      },
+      "response_200": {
+        "data_dir": "string",
+        "keep_last": "integer",
+        "kept": "integer",
+        "removed": "integer",
+        "removed_paths": "array<string>",
+        "wal_checkpoint": "object|null"
+      },
+      "error_codes": [400]
+    },
+    {
+      "id": "explain_sku_lineage",
+      "method": "GET",
+      "path": "/api/explain/{supplier_id}/{sku}",
+      "description": "Trace a staged SKU from raw content-addressed <sha256>.blob and source line number through mapping, Gate 1, normalization, Gate 2 ACES/PIES fitment, and publish snapshot.",
+      "response_200": "$defs.SkuLineageTrace",
+      "error_codes": [404]
     }
   ],
   "$defs": {
@@ -390,6 +425,39 @@
         "parent_snapshot_id": { "type": ["string", "null"] },
         "rollback_available": { "type": "boolean" },
         "created_at": { "type": "string" }
+      }
+    },
+    "SkuLineageTrace": {
+      "type": "object",
+      "required": [
+        "supplier_id",
+        "query_sku",
+        "matched_sku",
+        "run_id",
+        "connector_id",
+        "config_version",
+        "intake",
+        "mapping",
+        "gate1",
+        "normalise",
+        "gate2",
+        "publish"
+      ],
+      "properties": {
+        "supplier_id": { "type": "string" },
+        "query_sku": { "type": "string" },
+        "matched_sku": { "type": "string" },
+        "run_id": { "type": "string" },
+        "connector_id": { "type": "string" },
+        "config_version": { "type": "string" },
+        "started_at": { "type": "string" },
+        "finished_at": { "type": ["string", "null"] },
+        "intake": { "type": "object" },
+        "mapping": { "type": "object" },
+        "gate1": { "type": "object" },
+        "normalise": { "type": "object" },
+        "gate2": { "type": "object" },
+        "publish": { "type": "object" }
       }
     },
     "ErrorResponse": {

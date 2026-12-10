@@ -1,98 +1,92 @@
-# Milestone M5 Implementation Plan (`PLAN.md`)
+# Milestone M6 Plan — Ops, KPI Dashboard, SKU Lineage & Cold-Start Proof (`PLAN.md`)
 
-**Milestone:** M5 — Full Verification Pyramid & API Parity  
-**Baseline Commit:** `4a86920` (M4 Complete)  
+**Milestone:** M6 (`Ops, KPI Dashboard & Cold-Start Proof`)  
+**Baseline Commit:** `6c91a62` (M0–M5 Complete, 90/90 tests green)  
 **Contract:** [AGENTS.md](AGENTS.md) v2.7 · [SPEC.md](SPEC.md) v1.0  
-**Orchestrator:** Gemini 4 Neon (`high`) · **Workers:** Gemini 4 Hydrogen (`medium`) · **Read-Only Verifier:** Gemini 4 Hydrogen (`low`)
+**Execution Order:** `PLAN.md -> Disjoint Parallel Implementation (3 Hydrogen Medium Workers) -> Cold-Start Proof (Fresh Hydrogen Low Worker) -> Full DoD Gate & Independent Read-Only Verifier (Hydrogen Low Worker) -> Commit & Final State Checkpoint`
 
 ---
 
 ## 1. Commercial Outcome & Ambition Targets `[S][A][D][R]`
 
-- **`[A]` Altitude (Commercial Outcome):** Prove mathematically and operationally that the AutoParts.com onboarding engine and thin HTTP/SSE Web App deliver identical deterministic verdicts across all 5 supplier classes (**A–E**), catch 100% of synthetic defects and SPC anomalies with `0` false positives, prevent all 13 historical production regressions, enforce upload/redaction/WAL concurrency boundaries, and scale to **1,000 suppliers** with **Zero-AI (`ONBOARD_LLM_ENABLED=0`)** and **`Custom Code Ratio = 0`**.
-- **`[S]` Speed:** Fan out 3 completely disjoint Hydrogen (`medium`) workers in parallel (`tasks.py`+parity, mutation suite, regression/security/scale suites); enforce sub-30s execution for the 1,000-supplier rehearsal with single-transaction batching and `PRAGMA wal_checkpoint(TRUNCATE)`.
-- **`[D]` Depth:** Verify byte-level HTTP-vs-CLI parity (verdicts, finding arrays, One-Email text, deterministic report text), all 13 historical wire/XML/SQLite/SPC regressions + AST lint rules 1–6, real streaming `>50 MB` HTTP `413` abort, `<=5` masked sample row redaction, and multi-process SQLite WAL write contention under `busy_timeout=5000`.
-- **`[R]` Range:** Independent Adversary mutation suite (`mutate`) proving 100% SPC/defect recall (`10x` price spike, cliff-to-zero, constant-qty `999` trap, SKU collapse, distribution drift, blank-brand drift) with `0` false positives, plus independent Read-Only Verifier audit archived to `.fde/EVIDENCE/M5/verify.txt`.
+- **`[A]` Altitude (Commercial Outcome):** Give AutoParts.com onboarding operators live operational visibility into KPI health, Goodhart Guard integrity (`GG-01..GG-04`), WIP queues, 5-clock bottleneck rankings, staging GC, and end-to-end SKU lineage (`<sha256>.blob` + exact file line through Gate 2 & publish snapshot), backed by self-service per-class playbooks, plain-language analogies, rollback runbooks, a reproducible release bundle (`tasks.py build`), and a verified `<10 min` zero-custom-code cold-start onboarding proof.
+- **`[S]` Speed:** Parallel 3-way disjoint fan-out across Backend/CLI/API, Web UI + `tasks.py build`, and Playbooks/Runbooks/Explainers; `<3s` targeted per-worker unit checks during coding; `0` LLM calls (`ONBOARD_LLM_ENABLED=0`).
+- **`[D]` Depth:** 100% Python stdlib purity preserved in `onboard/metrics/` (AST Rule 3); live SQLite Goodhart Guard evaluation; exact content-addressed `<sha256>.blob` + source line tracing in `onboard explain <supplier> <sku>` and `/api/explain/<supplier>/<sku>`; deterministic reproducible `.tar.gz` + SHA-256 manifest verification in `python3 tasks.py build`.
+- **`[R]` Range:** Operationalize Theory of Constraints (5-clock bottlenecks + WIP limits), Forensic Accounting (SKU blob-to-snapshot lineage + Goodhart Guards), Statistical Process Control (SPC anomaly explainers & incident runbooks), and Behavioral UX (plain-language domain analogies for every technical check & ADR + self-service playbooks).
 
 ---
 
-## 2. Disjoint File Ownership & Frozen Baseline Protection
+## 2. Disjoint Worker Ownership Matrix
 
-**Frozen Paths (READ-ONLY — Do Not Modify unless escalated):**
-- `SPEC.md`, `kpi.yml`, `connector.schema.json`, `ui/api-contract.json`, `ui/*`, `onboarding-pipeline/onboard/**`, `fixtures/**`, `tests/golden/**`, `tests/test_store.py`, `tests/test_sink.py`, `tests/test_hostile_and_contracts.py`, `tests/test_m2_*.py`, `tests/test_m3_*.py`, `tests/test_m4_*.py`.
+Frozen M0–M5 files (`onboard/store/`, `onboard/checks/`, `onboard/gates/`, `onboard/normalize/`, `onboard/pipeline.py`, `fixtures/`, `docs/adr/`, `docs/explain/m1-storage-and-sink.md`, `ui/brand-tokens.json`, `ui/assets/`) remain **READ-ONLY**.
 
-**Parallel Wave 1 — Disjoint Worker Assignments:**
-
-| Worker | Model / Reasoning | Owned Paths (Write Allowed) | Primary Deliverable |
+| Worker | Model & Effort | Owned Paths (Write Allowed) | Forbidden Paths |
 | :--- | :--- | :--- | :--- |
-| **W1: Parity & Harness Engineer** | `gemini-4-hydrogen` (`medium`) | `tasks.py`, `tests/test_parity.py` | Wire `tasks.py parity`, `tasks.py mutate`, recursive test discovery; build 5-class HTTP-vs-CLI byte-identical parity suite |
-| **W2: Adversary Mutation Engineer** | `gemini-4-hydrogen` (`medium`) | `scripts/mutate_gates.py`, `tests/mutation/__init__.py`, `tests/mutation/test_mutation_suite.py` | Adversary mutation suite injecting SPC & Gate 1/2 defects into clean feeds; prove 100% recall & 0 false positives |
-| **W3: Regression, Security & Scale Engineer** | `gemini-4-hydrogen` (`medium`) | `tests/regression/__init__.py`, `tests/regression/test_historical_regressions.py`, `tests/regression/test_security_bounds_concurrency.py`, `tests/scale/__init__.py`, `tests/scale/test_scale_rehearsal.py` | 13 historical bug + `/learn` regressions, `>50 MB` HTTP 413 abort, `<=5` masked LLM cap, multi-process WAL stress test, 1,000-supplier scale rehearsal + `wal_checkpoint(TRUNCATE)` |
-
-**Sequential Wave 2 — Independent Audit & Checkpoint:**
-
-| Role | Model / Reasoning | Owned Paths | Primary Deliverable |
-| :--- | :--- | :--- | :--- |
-| **W4: Read-Only Verifier** | `gemini-4-hydrogen` (`low`) | Read-only (no repo mutations) | Independently execute all 6 verification commands + frozen baseline diff check + zero-AI audit |
-| **Orchestrator (Gate & Checkpoint)** | `gemini-4-neon` (`high`) | `.fde/EVIDENCE/M5/verify.txt`, `.agents/lessons/2026-12-10-m5-parity-mutation-scale.md`, `.fde/DELTA_LOG.jsonl`, `.fde/STATE.md` | Archive raw verifier output, record `/learn` lesson + delta entry, commit M5 cleanly, emit M5 Gate Report |
+| **W1: Ops Telemetry, Lineage & CLI/API** | `gemini-4-hydrogen` (`medium`) | `onboarding-pipeline/onboard/metrics/ops.py`, `onboarding-pipeline/onboard/metrics/lineage.py`, `onboarding-pipeline/onboard/metrics/__init__.py`, `onboarding-pipeline/onboard/__main__.py`, `onboarding-pipeline/onboard/server/http_server.py`, `ui/api-contract.json`, `tests/test_m6_ops_and_lineage.py` | `ui/{index.html,styles.css,app.js}`, `tasks.py`, `scripts/`, `docs/`, `README.md`, frozen M0–M5 paths |
+| **W2: Web UI `#ops` Dashboard, Lineage Lookup & `tasks.py build`** | `gemini-4-hydrogen` (`medium`) | `ui/index.html`, `ui/styles.css`, `ui/app.js`, `scripts/verify_ui.py`, `tasks.py`, `tests/test_m6_build_and_ui.py` | `onboarding-pipeline/`, `ui/api-contract.json`, `docs/`, `README.md`, frozen M0–M5 paths |
+| **W3: README, Playbooks, Runbooks & Explainers** | `gemini-4-hydrogen` (`medium`) | `README.md`, `docs/playbooks/class-{a,b,c,d,e}.md`, `docs/runbooks/{snapshot-rollback,incident-response}.md`, `docs/explain/{checks-and-gates,adrs-and-operations}.md`, `tests/test_m6_docs_coverage.py` | `onboarding-pipeline/`, `ui/`, `tasks.py`, `scripts/`, frozen M0–M5 paths |
+| **W4: Cold-Start Proof (Isolated)** | `gemini-4-hydrogen` (`low`) | `.fde/tmp/cold_start/` (scratch feed + declarative connector JSON only; zero Python edits), `.fde/EVIDENCE/M6/cold_start.txt` | All `.py` files, `ui/`, `docs/`, `tasks.py`, `fixtures/` |
+| **W5: Independent Read-Only Verifier** | `gemini-4-hydrogen` (`low`) | `.fde/EVIDENCE/M6/verify.txt` only (audit & command execution) | All source, UI, test, doc, and config files |
 
 ---
 
-## 3. Detailed Deliverable Specifications
+## 3. Interface Contracts Locked Before Parallel Fan-Out
 
-### 3.1 `tasks.py` & `tests/test_parity.py` (W1)
-- `tasks.py`:
-  - `_cmd_test`: Set `PYTHONPATH=onboarding-pipeline`, `ONBOARD_LLM_ENABLED=0`; run `pytest tests` if available, else `unittest discover -s tests -p "test_*.py" -t .` so nested packages (`tests/regression`, `tests/mutation`, `tests/scale`) are all discovered.
-  - `_cmd_parity`: Set `PYTHONPATH=onboarding-pipeline`, `ONBOARD_LLM_ENABLED=0`; run `tests/test_parity.py` via `pytest` or `unittest`; exit non-zero if missing or failed (no silent skip).
-  - `_cmd_mutate`: Set `PYTHONPATH=onboarding-pipeline`, `ONBOARD_LLM_ENABLED=0`; execute `scripts/mutate_gates.py`; exit non-zero if missing, recall < 100%, or false positives > 0.
-- `tests/test_parity.py`:
-  - Covers all 5 classes:
-    - Class A: `fixtures/samples/class_a_nexpart.xml` + `fixtures/connectors/class-a.json` (`conn_class_a_nexpart`)
-    - Class B: `fixtures/samples/class_b_erp.csv` + `fixtures/connectors/class-b.json` (`conn_class_b_erp`)
-    - Class C: `fixtures/samples/class_c_rest_api.json` + `fixtures/connectors/class-c.json` (`conn_class_c_rest_api`)
-    - Class D: `fixtures/samples/class_d_legacy_flat.txt` + `fixtures/connectors/class-d.json` (`conn_class_d_legacy`)
-    - Class E: `fixtures/samples/class_e_spreadsheet.xlsx` + `fixtures/connectors/class-e.json` (`conn_class_e_spreadsheet`, `selected_sheet="Inventory_2026"`; also verifies omitting `selected_sheet` yields HTTP `422 SHEET_SELECTION_REQUIRED`)
-  - For each class: uploads raw bytes via `POST /api/uploads`, starts run via `POST /api/runs`, fetches `/api/runs/{id}`, `/findings`, `/one-email`, `/events` (SSE), and `/receipt`, then runs CLI `python3 -m onboard run ... --run-id <http_run_id> --clock <http_started_at> --format json` and `--format text` in fresh isolated `DATA_DIR`s.
-  - Asserts byte-identical parity for: verdict, status, input SHA-256, config version, critical/warning/SPC counts, fitment coverage %, `llm_calls == 0`, canonical JSON of Gate 1 & Gate 2 findings + SPC badges + ACES/PIES coverage, One-Email `subject` & `body_text`, and deterministic plain-text report rendered from HTTP DB state vs CLI `--format text` stdout.
+### 3.1 `GET /api/ops/metrics` & `onboard metrics`
+Preserves all M2–M5 fields (`total_runs`, `first_pass_defect_catch_rate`, `mapping_memory_hit_rate`, `llm_calls_per_onboarding`, `custom_code_ratio`, `published_snapshots`) and adds:
+- `aces_fitment_coverage_pct`: float (mean across runs with non-null coverage, `0.0` if none)
+- `goodhart_guards`:
+  ```json
+  {
+    "overall_status": "ENFORCED",
+    "violation_count": 0,
+    "guards": [
+      {"id": "GG-01", "rule": "forbid_generic_fitment_padding", "status": "PASS", "details": "..."},
+      {"id": "GG-02", "rule": "forbid_critical_gate_waivers", "status": "PASS", "details": "..."},
+      {"id": "GG-03", "rule": "forbid_hiding_freshness_unverifiable", "status": "PASS", "details": "..."},
+      {"id": "GG-04", "rule": "forbid_raw_feed_llm_leakage", "status": "PASS", "details": "..."}
+    ]
+  }
+  ```
+- `kpi_targets`: dict of key targets from `kpi.yml`.
 
-### 3.2 `scripts/mutate_gates.py` & `tests/mutation/test_mutation_suite.py` (W2)
-- Must call `sys.stdout.reconfigure(encoding="utf-8")` (Rule 2 compliance) and enforce `ONBOARD_LLM_ENABLED=0`.
-- Clean baseline checks (assert `0` false-positive criticals or SPC anomalies on clean Class A/B/C/E samples and a clean 25-row baseline feed with a `PUBLISHED` prior snapshot).
-- Adversary mutation cases (must achieve `100%` recall and `0` false positives):
-  1. `price_outlier_10x` -> `spc.price_outlier_10x` (SPC badge)
-  2. `cliff_to_zero` -> `spc.cliff_to_zero` (against `PUBLISHED` baseline, SPC badge)
-  3. `constant_qty_999_trap` -> `spc.constant_qty_trap` (SPC badge)
-  4. `sku_count_collapse` -> `spc.sku_collapse` (against `PUBLISHED` baseline, SPC badge)
-  5. `distribution_drift` -> `spc.distribution_drift` (against `PUBLISHED` baseline, SPC badge)
-  6. `blank_brand_drift` -> `gate1.blank_brand` (critical)
-  7. `negative_qty` -> `gate1.negative_qty` (critical)
-  8. `zero_price` -> `gate1.non_positive_price` (critical)
-  9. `duplicate_sku` -> `gate1.duplicate_sku` (critical)
-  10. `cp1252_mojibake` -> `gate1.encoding_mojibake` (warning/defect)
-  11. `zero_fitment_coverage` -> `gate2.aces_fitment_coverage` (critical)
-  12. `negative_core_charge` -> `gate2.negative_core_charge` (critical)
+### 3.2 `GET /api/ops/queue` & `onboard queue --wip-limit N`
+Preserves `wip_limit`, `active_runs`, `held_runs`, and adds `active_count`, `held_count`, `wip_utilization_pct`, `wip_exceeded`, `recent_runs`.
 
-### 3.3 Regression, Security/Bounds/Concurrency & 1,000-Supplier Scale Suites (W3)
-- `tests/regression/test_historical_regressions.py`: 13 named regression tests (BOM stripping, `freshness.unverifiable`, `str` row coercion, XML distinct-child scoring, root XML attribute lifting, Gate 2 identity-mapping canonical validation, Gate-2-only rendering, CRLF regex matching, multi-sheet `.xlsx` selection, delimiter mismatch fallback, SPC `PUBLISHED`-only baseline, plaintext credential rejection, negative core-charge preservation + cadence policy gating + AST Rules 1–6 + `Custom Code Ratio = 0`).
-- `tests/regression/test_security_bounds_concurrency.py`:
-  - Streaming `>50 MB` multipart upload to live `OnboardHTTPServer` -> HTTP `413 PAYLOAD_TOO_LARGE`, zero partial `.blob` left on disk.
-  - LLM redaction & `<=5` masked sample row cap (runtime verification + AST Rule 5 check).
-  - Multi-process SQLite WAL concurrent writer stress test (6 separate OS processes writing concurrently via `run_pipeline` to one shared `onboard.db` -> 0 `database is locked` errors, strict monotonic `seq_num`, all runs persisted).
-- `tests/scale/test_scale_rehearsal.py`:
-  - Onboards **1,000 distinct suppliers** through `onboard` SQLite `STRICT` WAL store with `ONBOARD_LLM_ENABLED=0` and `Custom Code Ratio = 0`.
-  - Includes a >600-defect feed verifying the **500-row `gate_findings` cap** + exact `total_failure_count` preservation.
-  - Executes `PRAGMA wal_checkpoint(TRUNCATE)` and `gc_staging(..., keep_last=5)`.
-  - Verifies wall-clock latency `< 30.0s`, WAL file truncated to `0` bytes, `llm_calls == 0`, and valid `compute_ops_metrics()` / `compute_ops_queue()` / `compute_ops_bottlenecks()` outputs.
+### 3.3 `GET /api/ops/bottlenecks` & `onboard bottleneck`
+Preserves `active_bottleneck_id` and `ranked_bottlenecks` (each item containing `bottleneck_id`, `clock_owner`, `description`, `volume`, `wait_seconds`, `wait_hours`, `score`), ranked descending by `volume * wait_seconds` across `operator`, `supplier`, `system`, `engineering`, and `approval` clocks.
+
+### 3.4 `POST /api/ops/gc` & `onboard gc --keep-last 5`
+- Request JSON (optional): `{"keep_last": 5}` (defaults to `5`, validated `>= 0`).
+- Executes `gc_staging(data_dir, keep_last=keep_last)` + `wal_checkpoint_truncate(conn)` and returns `{"data_dir": "...", "keep_last": 5, "kept": int, "removed": int, "removed_paths": [...], "wal_checkpoint": {...}}`.
+
+### 3.5 `GET /api/explain/{supplier_id}/{sku}` & `onboard explain <supplier> <sku>`
+- Optional query/flag: `?run_id=...` / `--run-id`, `--data-dir`, `--json`.
+- Single-arg `onboard explain <topic>` continues to work by resolving plain-language explainers from `docs/explain/`.
+- Two-arg `onboard explain <supplier> <sku>` and `GET /api/explain/{supplier_id}/{sku}` share the exact `onboard.metrics.lineage.explain_sku_lineage(...)` function returning:
+  - `supplier_id`, `query_sku`, `run_id`, `connector_id`, `config_version`
+  - `intake`: `input_filename`, `input_sha256`, `blob_relpath`, `blob_exists`, `input_bytes`, `selected_sheet`, `source_line_number`, `raw_line_excerpt`
+  - `mapping`: `field_map`, `brand_aliases`, `mapping_memory_hits`, `mapping_total_headers`, `llm_calls`, `memory_entries`
+  - `gate1`: `verdict`, `critical_count`, `warning_count`, `spc_anomaly_count`, `findings`
+  - `normalise`: `brand_raw`, `brand_norm`, `part_number_raw`, `part_number_norm`, `sku`, `qoh`, `atp`, `unit_price`, `core_charge`, `supersession`, `interchange_part`, `warehouse_code`, `feed_timestamp`
+  - `gate2`: `verdict`, `critical_count`, `warning_count`, `has_fitment`, `aces_fitment`, `pies_specs`, `run_aces_fitment_coverage_pct`, `findings`
+  - `publish`: `run_status`, `run_verdict`, `receipt_sha256`, `latest_snapshot`, `active_supplier_snapshot`
+- Returns `404` (`SKU_NOT_FOUND`) when supplier/SKU has no staged record.
+
+### 3.6 `python3 tasks.py build`
+- Builds deterministic `out/release/autoparts-onboard-bundle.tar.gz` (sorted paths, `mtime=0`, `uid=0`, `gid=0`) + `out/release/manifest.json` (`bundle_version`, `bundle_sha256`, `file_count`, `total_bytes`, `files`).
+- Verifies archive members against `manifest.json` SHA-256 digests and rejects any leaked `DATA_DIR`, `.env`, `*.blob`, `*.db*`, or `__pycache__` entries.
 
 ---
 
-## 4. Exact Exit Commands (M5 Gate)
+## 4. Verification & Exit Commands
 
-All 6 commands must exit `0` under `ONBOARD_LLM_ENABLED=0` and be independently verified by the Read-Only Verifier:
-
-1. `ONBOARD_LLM_ENABLED=0 python3 tasks.py test`
-2. `ONBOARD_LLM_ENABLED=0 python3 tasks.py parity`
-3. `ONBOARD_LLM_ENABLED=0 python3 tasks.py mutate`
-4. `python3 tasks.py lint`
-5. `python3 tasks.py ui-check`
-6. `python3 tasks.py doctor`
+1. Targeted inner-loop tests:
+   - `PYTHONPATH=onboarding-pipeline python3 -m unittest tests/test_m6_ops_and_lineage.py`
+   - `PYTHONPATH=onboarding-pipeline python3 -m unittest tests/test_m6_build_and_ui.py`
+   - `PYTHONPATH=onboarding-pipeline python3 -m unittest tests/test_m6_docs_coverage.py`
+2. Cold-Start Proof (isolated Hydrogen Low worker using ONLY repo docs):
+   - Archive timing, commands, declarative connector JSON, CLI + HTTP API proof, and `Custom Code Ratio = 0` check to `.fde/EVIDENCE/M6/cold_start.txt`.
+3. Full Definition of Done Gate (audited by Independent Read-Only Verifier, archived to `.fde/EVIDENCE/M6/verify.txt`):
+   - `ONBOARD_LLM_ENABLED=0 python3 tasks.py test && python3 tasks.py parity && python3 tasks.py mutate && python3 tasks.py lint && python3 tasks.py ui-check && python3 tasks.py build && python3 tasks.py doctor`
+4. Clean commit & `.fde/STATE.md` checkpoint (`M0–M6 COMPLETE`) + `.agents/lessons/2026-12-10-m6-ops-lineage-cold-start.md` + `.fde/DELTA_LOG.jsonl`.

@@ -69,6 +69,8 @@ REQUIRED_CONTRACT_ENDPOINTS: tuple[str, ...] = (
     "/rollback",
     "/templates/class-e",
     "/api/ops/",
+    "/api/ops/gc",
+    "/api/explain/",
 )
 
 
@@ -671,6 +673,44 @@ def _run_live_http_sse_checks(
             for req_key in ("input_sha256", "config_version", "receipt_sha256"):
                 if not rec_json.get(req_key):
                     errors.append(f"GET /api/runs/{run_id}/receipt missing {req_key}")
+
+        metrics_status, _, metrics_raw = _http_get(f"{base}/api/ops/metrics")
+        if metrics_status != 200:
+            errors.append(f"GET /api/ops/metrics returned {metrics_status}, expected 200")
+        else:
+            metrics_json = json.loads(metrics_raw.decode("utf-8"))
+            gg = metrics_json.get("goodhart_guards")
+            if not isinstance(gg, dict) or gg.get("overall_status") != "ENFORCED":
+                errors.append(
+                    f"GET /api/ops/metrics goodhart_guards.overall_status={gg!r}, expected 'ENFORCED'"
+                )
+
+        gc_status, gc_json = _http_post_json(f"{base}/api/ops/gc", {"keep_last": 5})
+        if gc_status != 200:
+            errors.append(f"POST /api/ops/gc returned {gc_status}, expected 200")
+        elif "kept" not in gc_json or "removed" not in gc_json:
+            errors.append(f"POST /api/ops/gc missing kept/removed keys: {gc_json!r}")
+
+        exp_status, _, exp_raw = _http_get(
+            f"{base}/api/explain/sup_nexpart_midwest/BOSCH%3ASPK4410"
+        )
+        if exp_status != 200:
+            errors.append(
+                f"GET /api/explain/sup_nexpart_midwest/BOSCH:SPK4410 returned {exp_status}, expected 200"
+            )
+        else:
+            exp_json = json.loads(exp_raw.decode("utf-8"))
+            intake_obj = exp_json.get("intake") or {}
+            if not intake_obj.get("input_sha256"):
+                errors.append("GET /api/explain/... missing intake.input_sha256")
+            if int(intake_obj.get("source_line_number") or 0) < 1:
+                errors.append(
+                    f"GET /api/explain/... invalid intake.source_line_number={intake_obj.get('source_line_number')!r}"
+                )
+            if not isinstance(exp_json.get("gate2"), dict):
+                errors.append("GET /api/explain/... missing gate2 object")
+            if not (exp_json.get("publish") or {}).get("latest_snapshot"):
+                errors.append("GET /api/explain/... missing publish.latest_snapshot")
 
     except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
         errors.append(f"Live HTTP/SSE integration flow failed: {exc}")

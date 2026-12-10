@@ -135,7 +135,7 @@ body {
 .card h2, .card h3 { margin: 0 0 10px; font-size: 15px; }
 
 label { display: block; margin: 8px 0 4px; font-weight: 600; font-size: 13px; }
-select, input[type="text"] {
+select, input[type="text"], input[type="number"] {
   width: 100%;
   padding: 7px 10px;
   border: 1px solid var(--brand-border);
@@ -243,3 +243,78 @@ progress { accent-color: var(--brand-primary); width: 100%; }
 }
 .muted { color: var(--brand-muted); font-size: 12px; }
 .hidden { display: none; }
+
+.goodhart-box {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--brand-border);
+}
+.goodhart-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.goodhart-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.badge-pass {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #10b981;
+}
+.badge-violation {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #ef4444;
+}
+.ops-table-wrap {
+  margin-top: 10px;
+  max-height: 220px;
+  overflow: auto;
+}
+.btn-link-sku {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--brand-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.btn-link-sku:hover { color: var(--brand-accent); }
+.lineage-result { margin-top: 10px; }
+.lineage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.lineage-stage {
+  border: 1px solid var(--brand-border);
+  border-radius: 6px;
+  padding: 10px;
+  background: var(--brand-surface);
+  font-size: 12px;
+}
+.lineage-stage h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--brand-ink);
+}
+.lineage-stage code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  word-break: break-all;
+}

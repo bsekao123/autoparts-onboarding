@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import argparse
 import ast
+import gzip
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -17,6 +20,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import tempfile
 from collections import defaultdict
 from pathlib import Path
@@ -662,8 +666,187 @@ def _cmd_mutate(_args: argparse.Namespace) -> int:
     return proc.returncode
 
 
+BUILD_REQUIRED_TOP_FILES: tuple[str, ...] = (
+    "SPEC.md",
+    "connector.schema.json",
+    "kpi.yml",
+    "tasks.py",
+)
+BUILD_OPTIONAL_TOP_FILES: tuple[str, ...] = ("README.md",)
+BUILD_INCLUDE_DIRS: tuple[str, ...] = (
+    "onboarding-pipeline",
+    "ui",
+    "docs",
+    "scripts",
+)
+BUILD_FORBIDDEN_PARTS: frozenset[str] = frozenset(
+    {
+        "__pycache__",
+        ".pytest_cache",
+        "DATA_DIR",
+        "uploads",
+        "staging",
+        "out",
+        ".fde",
+        ".git",
+        "node_modules",
+        ".venv",
+        "venv",
+    }
+)
+BUILD_FORBIDDEN_SUFFIXES: tuple[str, ...] = (
+    ".pyc",
+    ".pyo",
+    ".db",
+    ".db-wal",
+    ".db-shm",
+    ".blob",
+)
+
+
+def _is_forbidden_release_path(rel_posix: str) -> bool:
+    parts = Path(rel_posix).parts
+    if any(p in BUILD_FORBIDDEN_PARTS for p in parts):
+        return True
+    name = parts[-1] if parts else ""
+    if name.startswith(".env"):
+        return True
+    if name.endswith(BUILD_FORBIDDEN_SUFFIXES):
+        return True
+    return False
+
+
+def _read_bundle_version() -> str:
+    init_file = REPO_ROOT / "onboarding-pipeline" / "onboard" / "__init__.py"
+    if init_file.is_file():
+        text = init_file.read_text(encoding="utf-8-sig").lstrip("\ufeff")
+        m = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', text, flags=re.MULTILINE)
+        if m:
+            return m.group(1)
+    return "0.1.0"
+
+
+def _collect_release_files() -> tuple[list[tuple[str, Path]], list[str]]:
+    errors: list[str] = []
+    collected: dict[str, Path] = {}
+
+    for fname in BUILD_REQUIRED_TOP_FILES:
+        fpath = REPO_ROOT / fname
+        if not fpath.is_file():
+            errors.append(f"Missing required release file: {fname}")
+        else:
+            collected[fname] = fpath
+
+    for fname in BUILD_OPTIONAL_TOP_FILES:
+        fpath = REPO_ROOT / fname
+        if fpath.is_file():
+            collected[fname] = fpath
+
+    for dname in BUILD_INCLUDE_DIRS:
+        dpath = REPO_ROOT / dname
+        if not dpath.is_dir():
+            errors.append(f"Missing required release directory: {dname}")
+            continue
+        for dirpath, dirnames, filenames in os.walk(dpath):
+            dirnames[:] = sorted(d for d in dirnames if d not in BUILD_FORBIDDEN_PARTS)
+            for fname in sorted(filenames):
+                fpath = Path(dirpath) / fname
+                rel = _rel_posix(fpath, REPO_ROOT)
+                if not _is_forbidden_release_path(rel):
+                    collected[rel] = fpath
+
+    sorted_items = sorted(collected.items(), key=lambda kv: kv[0])
+    return sorted_items, errors
+
+
 def _cmd_build(_args: argparse.Namespace) -> int:
-    print("BUILD PASSED (M0 scaffold): Python stdlib package & static UI assets verified.")
+    files, collect_errors = _collect_release_files()
+    if collect_errors:
+        print("BUILD FAILED:")
+        for err in collect_errors:
+            print(f"  - {err}")
+        return 1
+
+    release_dir = REPO_ROOT / "out" / "release"
+    release_dir.mkdir(parents=True, exist_ok=True)
+    bundle_filename = "autoparts-onboard-bundle.tar.gz"
+    bundle_path = release_dir / bundle_filename
+    manifest_path = release_dir / "manifest.json"
+
+    manifest_files: list[dict[str, Any]] = []
+    total_source_bytes = 0
+
+    with open(bundle_path, "wb") as raw_fh:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, mtime=0) as gz_fh:
+            with tarfile.open(fileobj=gz_fh, mode="w") as tf:
+                for rel_path, abs_path in files:
+                    if _is_forbidden_release_path(rel_path):
+                        print(f"BUILD FAILED: forbidden path in release set: {rel_path}")
+                        return 1
+                    data = abs_path.read_bytes()
+                    digest = hashlib.sha256(data).hexdigest()
+                    size = len(data)
+                    total_source_bytes += size
+                    manifest_files.append(
+                        {
+                            "bytes": size,
+                            "path": rel_path,
+                            "sha256": digest,
+                        }
+                    )
+                    ti = tarfile.TarInfo(name=rel_path)
+                    ti.size = size
+                    ti.mtime = 0
+                    ti.uid = 0
+                    ti.gid = 0
+                    ti.uname = ""
+                    ti.gname = ""
+                    ti.mode = 0o755 if os.access(abs_path, os.X_OK) else 0o644
+                    tf.addfile(ti, io.BytesIO(data))
+
+    bundle_bytes_raw = bundle_path.read_bytes()
+    bundle_sha256 = hashlib.sha256(bundle_bytes_raw).hexdigest()
+    bundle_bytes = len(bundle_bytes_raw)
+
+    manifest = {
+        "bundle_bytes": bundle_bytes,
+        "bundle_filename": bundle_filename,
+        "bundle_sha256": bundle_sha256,
+        "bundle_version": _read_bundle_version(),
+        "file_count": len(manifest_files),
+        "files": manifest_files,
+        "total_source_bytes": total_source_bytes,
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    # Self-verify archive members against manifest.json
+    expected_map = {item["path"]: item["sha256"] for item in manifest_files}
+    observed_map: dict[str, str] = {}
+    with tarfile.open(bundle_path, "r:gz") as tf:
+        for member in tf.getmembers():
+            if not member.isfile():
+                continue
+            if _is_forbidden_release_path(member.name):
+                print(f"BUILD FAILED: forbidden member leaked into bundle: {member.name}")
+                return 1
+            extracted = tf.extractfile(member)
+            if extracted is None:
+                print(f"BUILD FAILED: unable to read member {member.name} from bundle")
+                return 1
+            observed_map[member.name] = hashlib.sha256(extracted.read()).hexdigest()
+
+    if set(observed_map.keys()) != set(expected_map.keys()):
+        print("BUILD FAILED: bundle member set does not match manifest.json")
+        return 1
+    for path_key, exp_sha in expected_map.items():
+        if observed_map.get(path_key) != exp_sha:
+            print(f"BUILD FAILED: SHA-256 mismatch for {path_key} in bundle")
+            return 1
+
+    print(
+        f"BUILD PASSED: {bundle_path.relative_to(REPO_ROOT).as_posix()} "
+        f"({manifest['file_count']} files, {bundle_bytes} bytes, sha256={bundle_sha256[:12]}...)"
+    )
     return 0
 
 

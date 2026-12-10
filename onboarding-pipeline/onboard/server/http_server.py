@@ -14,7 +14,13 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from onboard.config import get_connector_from_db, seed_default_connectors
 from onboard.intake import SheetSelectionRequiredError, sniff_file
-from onboard.metrics import compute_ops_bottlenecks, compute_ops_metrics, compute_ops_queue
+from onboard.metrics import (
+    SkuLineageNotFoundError,
+    compute_ops_bottlenecks,
+    compute_ops_metrics,
+    compute_ops_queue,
+    explain_sku_lineage,
+)
 from onboard.pipeline import (
     PipelineConflictError,
     PipelineValidationError,
@@ -38,6 +44,7 @@ from onboard.store import (
     SnapshotNotFoundError,
     UploadSizeLimitError,
     connect_db,
+    gc_staging,
     get_blob_path,
     init_store,
     resolve_data_dir,
@@ -76,6 +83,7 @@ _RE_RUN_PUBLISH = re.compile(r"^/api/runs/([^/]+)/publish$")
 _RE_RUN_HOLD = re.compile(r"^/api/runs/([^/]+)/hold$")
 _RE_RUN_RECEIPT = re.compile(r"^/api/runs/([^/]+)/receipt$")
 _RE_SNAP_ROLLBACK = re.compile(r"^/api/snapshots/([^/]+)/rollback$")
+_RE_EXPLAIN_SKU = re.compile(r"^/api/explain/([^/]+)/([^/]+)$")
 
 
 def _is_data_dir_isolated(data_dir: Path) -> bool:
@@ -246,6 +254,27 @@ class OnboardRequestHandler(BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        m_explain = _RE_EXPLAIN_SKU.match(path)
+        if m_explain:
+            supplier_id = m_explain.group(1)
+            sku_query = m_explain.group(2)
+            run_id = query["run_id"][0] if "run_id" in query and query["run_id"] else None
+            conn = connect_db(self.server.db_path)
+            try:
+                trace = explain_sku_lineage(
+                    conn,
+                    self.server.data_dir,
+                    supplier_id,
+                    sku_query,
+                    run_id=run_id,
+                )
+                self._send_json(HTTPStatus.OK, trace)
+            except SkuLineageNotFoundError as exc:
+                self._send_error_json(HTTPStatus.NOT_FOUND, "SKU_NOT_FOUND", str(exc))
+            finally:
+                conn.close()
+            return
+
         m_events = _RE_RUN_EVENTS.match(path)
         if m_events:
             run_id = m_events.group(1)
@@ -331,6 +360,55 @@ class OnboardRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
+
+        if path == "/api/ops/gc":
+            raw_cl = (self.headers.get("Content-Length") or "0").strip()
+            keep_last = 5
+            if raw_cl and raw_cl != "0":
+                try:
+                    body = self._read_json_body()
+                except PipelineValidationError as exc:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "INVALID_REQUEST", str(exc))
+                    return
+                if "keep_last" in body and body["keep_last"] is not None:
+                    raw_kl = body["keep_last"]
+                    if isinstance(raw_kl, bool) or not isinstance(raw_kl, int) or raw_kl < 0:
+                        self._send_error_json(
+                            HTTPStatus.BAD_REQUEST,
+                            "INVALID_REQUEST",
+                            "keep_last must be a non-negative integer.",
+                        )
+                        return
+                    keep_last = raw_kl
+
+            summary = gc_staging(self.server.data_dir, keep_last=keep_last)
+            cp = summary.get("wal_checkpoint")
+            wal_checkpoint = (
+                {"busy": int(cp[0]), "log": int(cp[1]), "checkpointed": int(cp[2])}
+                if cp is not None
+                else None
+            )
+            removed_runs = list(summary.get("removed_runs", []))
+            kept_runs = list(summary.get("kept_runs", []))
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "data_dir": str(self.server.data_dir),
+                    "keep_last": keep_last,
+                    "kept": len(kept_runs),
+                    "removed": len(removed_runs),
+                    "removed_paths": [
+                        str(self.server.data_dir / "staging" / run_name)
+                        for run_name in removed_runs
+                    ],
+                    "kept_runs": kept_runs,
+                    "removed_runs": removed_runs,
+                    "removed_tmp_files": int(summary.get("removed_tmp_files", 0)),
+                    "bytes_reclaimed": int(summary.get("bytes_reclaimed", 0)),
+                    "wal_checkpoint": wal_checkpoint,
+                },
+            )
+            return
 
         if path == "/api/uploads":
             try:

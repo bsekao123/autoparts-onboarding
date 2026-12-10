@@ -1,0 +1,80 @@
+================================================================================
+M6 W4 COLD-START PROOF — ISOLATED NEW-HIRE SIMULATION
+================================================================================
+Operator Role:      Cold-Start Proof Operator (Isolated New-Hire Simulation)
+Start Timestamp:    2026-12-10T19:34:56Z (Unix: 1796931296)
+End Timestamp:      2026-12-10T19:36:16Z (Unix: 1796931376)
+Total Elapsed:      80 seconds (< 600s target: PASS)
+Custom Code Ratio:  0 (0 Python files created or modified by cold-start operator)
+LLM Calls:          0 (ONBOARD_LLM_ENABLED=0)
+
+--------------------------------------------------------------------------------
+1. SUPPLIER & CONNECTOR DETAILS
+--------------------------------------------------------------------------------
+Supplier ID:        sup_summit_brake_supply
+Supplier Name:      Summit Brake & Chassis Supply
+Connector ID:       conn_summit_brake_tsv
+Supplier Class:     B (Major ERP tab-delimited .tsv export)
+Feed File:          .fde/tmp/cold_start/summit_inventory.tsv (722 bytes, UTF-8 BOM)
+Connector Config:   .fde/tmp/cold_start/summit_connector.json
+Isolated Data Dir:  .fde/tmp/cold_start/data
+
+--------------------------------------------------------------------------------
+2. CLI ONBOARDING OUTPUT (onboard run, clock=2026-12-10T21:00:00Z)
+--------------------------------------------------------------------------------
+run_id: run-conn_summit_brake_tsv-d7e2273c1812
+input_sha256: d7e2273c18120679bb198d1f308e314b0bcbfd7446f7e342da0471d42be4cbf8
+detected_format: tsv
+detected_encoding: utf-8-sig
+verdict: PASS
+status: COMPLETED
+llm_calls: 0
+gate1: PASS (critical_count=0, warning_count=0, spc_anomaly_count=0)
+gate2: PASS (critical_count=0, warning_count=0, total_skus=6, aces_fitment_coverage_pct=100.00%, pies_completeness_pct=100.00%)
+
+--------------------------------------------------------------------------------
+3. CLI SKU LINEAGE (onboard explain sup_summit_brake_supply ACDELCO:18FR2240)
+--------------------------------------------------------------------------------
+SKU Lineage: ACDELCO:18FR2240 (supplier=sup_summit_brake_supply, run=run-conn_summit_brake_tsv-d7e2273c1812)
+Connector:   conn_summit_brake_tsv (config_version=1.0.0)
+[1] INTAKE:    file=summit_inventory.tsv line=4 bytes=722
+               blob=uploads/d7/d7e2273c18120679bb198d1f308e314b0bcbfd7446f7e342da0471d42be4cbf8.blob (exists=True)
+               raw=AC DELCO	18FR-2240	12	112.00	25.00	Remanufactured Front Disc Brake Caliper	ACES-301103	2026-12-10T20:00:00Z
+[2] MAP:       memory_hits=0/8 llm_calls=0 memory_entries=0
+[3] GATE 1:    verdict=PASS critical=0 warnings=0 spc=0 matched_findings=0
+[4] NORMALISE: brand=ACDELCO part=18FR2240 sku=ACDELCO:18FR2240 qoh=12 atp=10 price=112.0 core=25.0
+[5] GATE 2:    verdict=PASS has_fitment=True aces={'aces_engine': '', 'aces_fitment_id': 'ACES-301103', 'aces_make': '', 'aces_model': '', 'aces_submodel': '', 'aces_year': ''} run_coverage=100.0% matched_findings=0
+[6] PUBLISH:   run_status=COMPLETED run_verdict=PASS snapshot=snap-run-conn_summit_brake_tsv-d7e2273c1812-294679af8438 status=STAGED action=STAGE
+
+--------------------------------------------------------------------------------
+4. CLI METRICS (onboard metrics)
+--------------------------------------------------------------------------------
+aces_fitment_coverage_pct: 100.0
+custom_code_ratio: 0.0
+llm_calls_per_onboarding: 0.0
+total_runs: 1
+goodhart_guards: ENFORCED (violation_count=0)
+
+--------------------------------------------------------------------------------
+5. LIVE HTTP API FLOW (ephemeral onboard serve)
+--------------------------------------------------------------------------------
+- POST /api/uploads:
+  blob_sha256: d7e2273c18120679bb198d1f308e314b0bcbfd7446f7e342da0471d42be4cbf8
+  detected_format: tsv, detected_encoding: utf-8-sig, deduplicated: true
+- POST /api/runs:
+  run_id: run-conn_summit_brake_tsv-d7e2273c1812-2
+  status: COMPLETED, verdict: PASS, unseen_headers: []
+- GET /api/runs/run-conn_summit_brake_tsv-d7e2273c1812-2/events:
+  13 SSE events streamed across all 6 stages (intake, map, gate1, normalise, gate2, publish) + run_completed
+- POST /api/runs/run-conn_summit_brake_tsv-d7e2273c1812-2/publish:
+  approved_by: coldstart.operator, idempotency_key: coldstart-summit-v1
+  receipt_sha256: 96dfe6006852afcfb9734b63d3b8aa946506be2dbbf53b164015afe0f467a08d
+- GET /api/explain/sup_summit_brake_supply/ACDELCO%3A18FR2240:
+  active_supplier_snapshot.status: PUBLISHED
+  active_supplier_snapshot.snapshot_id: snap-run-conn_summit_brake_tsv-d7e2273c1812-2-9841de99cf12
+  active_supplier_snapshot.input_sha256: d7e2273c18120679bb198d1f308e314b0bcbfd7446f7e342da0471d42be4cbf8
+  intake.blob_exists: true
+
+================================================================================
+RESULT: PASS (80s < 600s, llm_calls=0, Custom Code Ratio=0)
+================================================================================

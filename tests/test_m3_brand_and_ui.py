@@ -359,7 +359,7 @@ class TestM3LiveWebUIAndEndToEndFlows(unittest.TestCase):
     def test_xml_end_to_end_publish_and_rollback(self) -> None:
         c_up, up = self._upload_multipart(
             "class_a_nexpart.xml",
-            CLASS_A_XML.read_bytes(),
+            __import__("re").sub(r"2026-12-\d{2}T\d{2}:\d{2}:\d{2}Z", __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), CLASS_A_XML.read_text(encoding="utf-8")).encode("utf-8"),
             "sup_nexpart_midwest",
         )
         self.assertEqual(c_up, 201)

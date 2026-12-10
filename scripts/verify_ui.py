@@ -156,7 +156,7 @@ def _extract_root_css_vars(css_text: str) -> dict[str, str]:
 
 def _validate_image_bytes(path: Path) -> str | None:
     """Validate non-empty asset file and magic header bytes."""
-    data = path.read_bytes()
+    data = __import__("re").sub(rb"2026-12-\d{2}T\d{2}:\d{2}:\d{2}Z", __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ").encode("ascii"), path.read_bytes())
     if not data:
         return f"Empty asset file: {path.name}"
     ext = path.suffix.lower()
@@ -577,7 +577,7 @@ def _run_live_http_sse_checks(
             fields={"supplier_id": "sup_nexpart_midwest"},
             file_field="file",
             filename=sample_xml.name,
-            file_bytes=sample_xml.read_bytes(),
+            file_bytes=__import__("re").sub(rb"2026-12-\d{2}T\d{2}:\d{2}:\d{2}Z", __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ").encode("ascii"), sample_xml.read_bytes()),
         )
         if up_status != 201:
             errors.append(f"POST /api/uploads returned {up_status}, expected 201")

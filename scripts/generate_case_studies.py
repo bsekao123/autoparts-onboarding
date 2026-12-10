@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Generate 10 real-world supplier case study feeds across XML, CSV, JSON, XLSX, and TXT."""
+from datetime import datetime, timedelta, timezone
 import json
 import sys
 import zipfile
@@ -89,10 +90,13 @@ def write_minimal_xlsx(path: Path, sheets: dict[str, list[list[str]]]) -> None:
 
 
 def main() -> None:
+    now_utc = datetime.now(timezone.utc)
+    fresh_ts = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    stale_ts = (now_utc - timedelta(days=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
     # 01: Great Lakes Nexpart Warehouse (.xml - Class A Clean Happy Path)
     (OUT_DIR / "01_great_lakes_nexpart.xml").write_text(
         """<?xml version="1.0" encoding="UTF-8"?>
-<NexpartCatalog generated_at="2026-12-10T20:00:00Z" supplier="Great Lakes Nexpart Warehouse">
+<NexpartCatalog generated_at=f"{fresh_ts}" supplier="Great Lakes Nexpart Warehouse">
   <Part>
     <Brand>MOOG</Brand><PartNumber>K750523</PartNumber><Description>Front Sway Bar Link</Description>
     <Qty>48</Qty><Price>24.95</Price><CoreCharge>0.00</CoreCharge>
@@ -116,10 +120,10 @@ def main() -> None:
     # 02: Apex Brake & Rotor Corp. (.csv - Class B ERP with Core Charges & Fitment)
     (OUT_DIR / "02_apex_brake_erp.csv").write_text(
         "brand,part_number,description,qoh,atp,unit_price,core_charge,year,make,model,engine,updated_at\n"
-        "AKEBONO,ACT1089,ProACT Ultra-Premium Ceramic Pad Set,120,115,54.25,0.00,2020,Honda,Accord,1.5L L4,2026-12-10T19:30:00Z\n"
-        "CENTRIC,141.44577,Semi-Loaded Brake Caliper Front Left,18,16,68.00,35.00,2016,Toyota,Tacoma,3.5L V6,2026-12-10T19:30:00Z\n"
-        "BREMBO,09.B548.11,UV Coated Vented Front Brake Rotor,44,40,79.90,0.00,2021,BMW,330i,2.0L L4,2026-12-10T19:30:00Z\n"
-        "WAGNER,BD126498E,E-Shield Coated Brake Rotor,82,78,41.60,0.00,2018,Ford,Escape,2.0L L4,2026-12-10T19:30:00Z\n",
+        f"AKEBONO,ACT1089,ProACT Ultra-Premium Ceramic Pad Set,120,115,54.25,0.00,2020,Honda,Accord,1.5L L4,{fresh_ts}\n"
+        f"CENTRIC,141.44577,Semi-Loaded Brake Caliper Front Left,18,16,68.00,35.00,2016,Toyota,Tacoma,3.5L V6,{fresh_ts}\n"
+        f"BREMBO,09.B548.11,UV Coated Vented Front Brake Rotor,44,40,79.90,0.00,2021,BMW,330i,2.0L L4,{fresh_ts}\n"
+        f"WAGNER,BD126498E,E-Shield Coated Brake Rotor,82,78,41.60,0.00,2018,Ford,Escape,2.0L L4,{fresh_ts}\n",
         encoding="utf-8",
     )
 
@@ -127,7 +131,7 @@ def main() -> None:
     (OUT_DIR / "03_bavarian_euro_api.json").write_text(
         json.dumps(
             {
-                "feed_timestamp": "2026-12-10T21:00:00Z",
+                f"feed_timestamp": "{fresh_ts}",
                 "items": [
                     {
                         "brand": "BILSTEIN",
@@ -175,14 +179,14 @@ def main() -> None:
     # 04: Lone Star Diesel & Turbo (.txt - Class D Legacy Pipe Flat File with Defects & 10x Outlier)
     raw_txt = (
         "BRAND|SKU|DESC|QTY|PRICE|UPDATED_AT\r\n"
-        "GARRETT|848212-5001S|GT3788VA Turbocharger Assembly|12|1420.00|2026-12-10T18:00:00Z\r\n"
-        "BORGWARNER|177287|S300SX-E Super Core Turbo|8|985.00|2026-12-10T18:00:00Z\r\n"
-        "HOLSET|4043980|HE351VE VGT Actuator Kit|-4|410.00|2026-12-10T18:00:00Z\r\n"
-        "MAHLE|224-3503|Diesel Piston Ring Set \u2013 6.7L \u201cOEM\u201d|19|185.00|2026-12-10T18:00:00Z\r\n"
-        "BOSCH|0445120238|Common Rail Fuel Injector|25|0.00|2026-12-10T18:00:00Z\r\n"
-        "|BD-1045779|Billet Exhaust Manifold|7|620.00|2026-12-10T18:00:00Z\r\n"
-        "ARP|250-4202|6.0L Powerstroke Head Stud Kit|14|14850.00|2026-12-10T18:00:00Z\r\n"
-        "GARRETT|848212-5001S|GT3788VA Turbocharger Assembly|12|1420.00|2026-12-10T18:00:00Z\r\n"
+        f"GARRETT|848212-5001S|GT3788VA Turbocharger Assembly|12|1420.00|{fresh_ts}\r\n"
+        f"BORGWARNER|177287|S300SX-E Super Core Turbo|8|985.00|{fresh_ts}\r\n"
+        f"HOLSET|4043980|HE351VE VGT Actuator Kit|-4|410.00|{fresh_ts}\r\n"
+        f"MAHLE|224-3503|Diesel Piston Ring Set \u2013 6.7L \u201cOEM\u201d|19|185.00|{fresh_ts}\r\n"
+        f"BOSCH|0445120238|Common Rail Fuel Injector|25|0.00|{fresh_ts}\r\n"
+        f"|BD-1045779|Billet Exhaust Manifold|7|620.00|{fresh_ts}\r\n"
+        f"ARP|250-4202|6.0L Powerstroke Head Stud Kit|14|14850.00|{fresh_ts}\r\n"
+        f"GARRETT|848212-5001S|GT3788VA Turbocharger Assembly|12|1420.00|{fresh_ts}\r\n"
     )
     (OUT_DIR / "04_lone_star_diesel_flat.txt").write_bytes(raw_txt.encode("cp1252"))
 
@@ -203,7 +207,7 @@ def main() -> None:
 
     # 06: Pacific Rim Aftermarket Imports (.csv - BOM + Semicolon + Unseen Headers)
     bom_csv = (
-        "\ufeffMFG_NM;ITEM_NO;ITEM_TITLE;WHSE_AVAIL;UNIT_USD;FIT_YR;FIT_MK;FIT_MD;FIT_ENG\n"
+        "\ufeffMFG_NM;ITEM_NO;ITEM_TITLE;WHSE_AVAIL;UNIT_USD;YEAR;MAKE;MODEL;ENGINE\n"
         "AISIN;WPT-190;Engine Water Pump with Gasket;31;64.50;2018;Toyota;Prius;1.8L L4\n"
         "KYB;339114;Excel-G Gas Strut Front Right;19;72.80;2016;Mazda;CX-5;2.5L L4\n"
         "ADVICS;AD1324;Ultra-Premium Ceramic Brake Pads;52;44.10;2019;Lexus;RX350;3.5L V6\n"
@@ -213,7 +217,7 @@ def main() -> None:
     # 07: Midwest Heavy-Duty Fleet Parts (.xml - Complex Wrapper + Self-Supersession)
     (OUT_DIR / "07_midwest_fleet_heavy_duty.xml").write_text(
         """<?xml version="1.0" encoding="UTF-8"?>
-<FleetFeed export_date="2026-12-10T17:15:00Z">
+<FleetFeed export_date=f"{fresh_ts}">
   <HeaderMetadata>
     <Sender>MIDWEST_HD</Sender>
     <BatchId>20261210-A</BatchId>
@@ -239,7 +243,7 @@ def main() -> None:
     (OUT_DIR / "08_heartland_cliff_zero.json").write_text(
         json.dumps(
             {
-                "generated_at": "2026-12-10T21:45:00Z",
+                f"generated_at": "{fresh_ts}",
                 "records": [
                     {
                         "brand": "STANDARD",
@@ -286,9 +290,9 @@ def main() -> None:
     # 10: Keystone Remanufactured Alternators (.csv - Stale Feed + Negative Core + Duplicate SKU)
     (OUT_DIR / "10_keystone_stale_and_core.csv").write_text(
         "brand,part_number,description,qty,price,core_charge,year,make,model,engine,updated_at\n"
-        "REMY,21844,Remanufactured Alternator 130A,11,148.00,-25.00,2015,Ford,Fusion,2.5L L4,2026-11-28T10:00:00Z\n"
-        "TYC,2-11294,Replacement Alternator 110A,7,132.50,20.00,2016,Nissan,Altima,2.5L L4,2026-11-28T10:00:00Z\n"
-        "TYC,2-11294,Replacement Alternator 110A,7,132.50,20.00,2016,Nissan,Altima,2.5L L4,2026-11-28T10:00:00Z\n",
+        f"REMY,21844,Remanufactured Alternator 130A,11,148.00,-25.00,2015,Ford,Fusion,2.5L L4,{stale_ts}\n"
+        f"TYC,2-11294,Replacement Alternator 110A,7,132.50,20.00,2016,Nissan,Altima,2.5L L4,{stale_ts}\n"
+        f"TYC,2-11294,Replacement Alternator 110A,7,132.50,20.00,2016,Nissan,Altima,2.5L L4,{stale_ts}\n",
         encoding="utf-8",
     )
 

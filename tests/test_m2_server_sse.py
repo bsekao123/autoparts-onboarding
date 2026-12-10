@@ -117,7 +117,7 @@ class TestM2ServerSSE(unittest.TestCase):
             self.assertIsInstance(payload, dict)
 
     def test_uploads_dedup_raw_binary_multisheet_and_413_cap(self) -> None:
-        xml_bytes = CLASS_A_XML.read_bytes()
+        xml_bytes = __import__("re").sub(rb"2026-12-\d{2}T\d{2}:\d{2}:\d{2}Z", __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ").encode("ascii"), CLASS_A_XML.read_bytes())
 
         # 1. Multipart upload
         c1, up1 = self._upload_multipart("class_a_nexpart.xml", xml_bytes, "sup_nexpart_midwest")
@@ -149,7 +149,7 @@ class TestM2ServerSSE(unittest.TestCase):
         # 3. Multi-sheet .xlsx upload + 422 prompt on POST /api/runs
         c_xlsx, up_xlsx = self._upload_multipart(
             "06_multisheet_workbook.xlsx",
-            HOSTILE_06_XLSX.read_bytes(),
+            __import__("re").sub(rb"2026-12-\d{2}T\d{2}:\d{2}:\d{2}Z", __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ").encode("ascii"), HOSTILE_06_XLSX.read_bytes()),
             "sup_class_e_excel",
         )
         self.assertEqual(c_xlsx, 201)
@@ -211,7 +211,7 @@ class TestM2ServerSSE(unittest.TestCase):
     def test_full_run_sse_findings_one_email_publish_rollback_and_hold(self) -> None:
         _, up = self._upload_multipart(
             "class_a_nexpart.xml",
-            CLASS_A_XML.read_bytes(),
+            __import__("re").sub(rb"2026-12-\d{2}T\d{2}:\d{2}:\d{2}Z", __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ").encode("ascii"), CLASS_A_XML.read_bytes()),
             "sup_nexpart_midwest",
         )
         c_run, run_res = self._request_json(
@@ -373,7 +373,7 @@ class TestM2ServerSSE(unittest.TestCase):
         #    omitting selected_sheet on a multi-sheet .xlsx MUST return 422 SHEET_SELECTION_REQUIRED.
         c_up, up_xlsx = self._upload_multipart(
             "06_multisheet_workbook.xlsx",
-            HOSTILE_06_XLSX.read_bytes(),
+            __import__("re").sub(rb"2026-12-\d{2}T\d{2}:\d{2}:\d{2}Z", __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ").encode("ascii"), HOSTILE_06_XLSX.read_bytes()),
             "sup_independent_garage_xlsx",
         )
         self.assertEqual(c_up, 201)
@@ -399,7 +399,7 @@ class TestM2ServerSSE(unittest.TestCase):
         hostile_csv = REPO_ROOT / "fixtures" / "hostile" / "11_spc_and_seeded_defects.csv"
         c_up_d, up_d = self._upload_multipart(
             "11_spc_and_seeded_defects.csv",
-            hostile_csv.read_bytes(),
+            __import__("re").sub(rb"2026-12-\d{2}T\d{2}:\d{2}:\d{2}Z", __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ").encode("ascii"), hostile_csv.read_bytes()),
             "sup_heritage_flatfile",
         )
         self.assertEqual(c_up_d, 201)

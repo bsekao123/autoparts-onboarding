@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from pathlib import Path
 from typing import Any
+
+from onboard.store import get_last_gc_sweep, get_quarantine_disk_usage, get_watch_stats
 
 _CLOCK_TO_BOTTLENECK: dict[str, tuple[str, str]] = {
     "supplier": (
@@ -364,4 +367,33 @@ def compute_ops_bottlenecks(conn: sqlite3.Connection) -> dict[str, Any]:
     return {
         "active_bottleneck_id": str(ranked[0]["bottleneck_id"]),
         "ranked_bottlenecks": ranked,
+    }
+
+
+def compute_ops_overview(
+    conn: sqlite3.Connection,
+    data_dir: Path | str,
+    *,
+    wip_limit: int = 10,
+) -> dict[str, Any]:
+    """Return consolidated /api/ops telemetry including quarantine usage, GC sweep, and watcher stats."""
+    metrics = compute_ops_metrics(conn)
+    queue = compute_ops_queue(conn, wip_limit=wip_limit)
+    bottlenecks = compute_ops_bottlenecks(conn)
+    q_usage = get_quarantine_disk_usage(data_dir)
+    last_gc = get_last_gc_sweep(conn)
+    watch_stats = get_watch_stats(conn)
+
+    return {
+        "metrics": metrics,
+        "queue": queue,
+        "bottlenecks": bottlenecks,
+        "quarantine_files_count": int(q_usage["quarantine_files_count"]),
+        "quarantine_bytes_total": int(q_usage["quarantine_bytes_total"]),
+        "last_gc_sweep": last_gc,
+        "last_gc_sweep_at": last_gc.get("timestamp") if isinstance(last_gc, dict) else None,
+        "last_watch_sweep_at": watch_stats["last_watch_sweep_at"],
+        "watch_processed_total": int(watch_stats["watch_processed_total"]),
+        "watch_escalations_total": int(watch_stats["watch_escalations_total"]),
+        "recent_watch_events": list(watch_stats["recent_events"]),
     }

@@ -388,3 +388,78 @@ progress { accent-color: var(--brand-primary); width: 100%; }
 .m7-btn-quarantine.hidden {
   display: none;
 }
+
+.m8-ops-dark-card {
+  margin-top: 16px;
+  background: #11161d;
+  border: 1px solid #1e2631;
+  color: #e2e8f0;
+}
+.m8-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.m8-card-header h2 {
+  margin: 0;
+  color: #f8fafc;
+}
+.m8-pill {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  background: #1e293b;
+  color: #94a3b8;
+  border: 1px solid #334155;
+}
+.m8-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+.m8-stat-tile {
+  background: #0b0f14;
+  border: 1px solid #1e293b;
+  border-radius: 6px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.m8-stat-label {
+  font-size: 11px;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.m8-stat-val {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: #34d399;
+}
+.m8-stat-val.m8-stat-accent {
+  color: #fbbf24;
+}
+.m8-stat-val.m8-stat-alert {
+  color: #f87171;
+}
+.m8-watch-recent {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #1e293b;
+  font-size: 12px;
+}
+.m8-watch-recent .data-table th,
+.m8-watch-recent .data-table td {
+  border-bottom-color: #1e293b;
+  color: #cbd5e1;
+}
+.m8-muted {
+  color: #94a3b8;
+  font-size: 12px;
+}

@@ -22,6 +22,7 @@ from onboard.metrics import (
     SkuLineageNotFoundError,
     compute_ops_bottlenecks,
     compute_ops_metrics,
+    compute_ops_overview,
     compute_ops_queue,
     explain_sku_lineage,
 )
@@ -257,6 +258,23 @@ class OnboardRequestHandler(BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        if path == "/api/ops":
+            wip_limit = 10
+            if "wip_limit" in query and query["wip_limit"]:
+                try:
+                    wip_limit = max(1, int(query["wip_limit"][0]))
+                except ValueError:
+                    wip_limit = 10
+            conn = connect_db(self.server.db_path)
+            try:
+                self._send_json(
+                    HTTPStatus.OK,
+                    compute_ops_overview(conn, self.server.data_dir, wip_limit=wip_limit),
+                )
+            finally:
+                conn.close()
+            return
+
         if path == "/api/ops/metrics":
             conn = connect_db(self.server.db_path)
             try:
@@ -436,14 +454,18 @@ class OnboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/ops/gc":
             raw_cl = (self.headers.get("Content-Length") or "0").strip()
             keep_last = 5
+            retention_hours: float | None = None
+            dry_run = False
             if raw_cl and raw_cl != "0":
                 try:
                     body = self._read_json_body()
                 except PipelineValidationError as exc:
                     self._send_error_json(HTTPStatus.BAD_REQUEST, "INVALID_REQUEST", str(exc))
                     return
-                if "keep_last" in body and body["keep_last"] is not None:
-                    raw_kl = body["keep_last"]
+                raw_kl = body.get("keep_last")
+                if raw_kl is None and "keep_runs" in body:
+                    raw_kl = body.get("keep_runs")
+                if raw_kl is not None:
                     if isinstance(raw_kl, bool) or not isinstance(raw_kl, int) or raw_kl < 0:
                         self._send_error_json(
                             HTTPStatus.BAD_REQUEST,
@@ -452,8 +474,32 @@ class OnboardRequestHandler(BaseHTTPRequestHandler):
                         )
                         return
                     keep_last = raw_kl
+                if "retention_hours" in body and body["retention_hours"] is not None:
+                    raw_rh = body["retention_hours"]
+                    if isinstance(raw_rh, bool) or not isinstance(raw_rh, (int, float)) or float(raw_rh) < 0.0:
+                        self._send_error_json(
+                            HTTPStatus.BAD_REQUEST,
+                            "INVALID_REQUEST",
+                            "retention_hours must be a non-negative number.",
+                        )
+                        return
+                    retention_hours = float(raw_rh)
+                if "dry_run" in body and body["dry_run"] is not None:
+                    if not isinstance(body["dry_run"], bool):
+                        self._send_error_json(
+                            HTTPStatus.BAD_REQUEST,
+                            "INVALID_REQUEST",
+                            "dry_run must be a boolean.",
+                        )
+                        return
+                    dry_run = bool(body["dry_run"])
 
-            summary = gc_staging(self.server.data_dir, keep_last=keep_last)
+            summary = gc_staging(
+                self.server.data_dir,
+                keep_last=keep_last,
+                retention_hours=retention_hours,
+                dry_run=dry_run,
+            )
             cp = summary.get("wal_checkpoint")
             wal_checkpoint = (
                 {"busy": int(cp[0]), "log": int(cp[1]), "checkpointed": int(cp[2])}
@@ -467,6 +513,8 @@ class OnboardRequestHandler(BaseHTTPRequestHandler):
                 {
                     "data_dir": str(self.server.data_dir),
                     "keep_last": keep_last,
+                    "retention_hours": summary.get("retention_hours"),
+                    "dry_run": dry_run,
                     "kept": len(kept_runs),
                     "removed": len(removed_runs),
                     "removed_paths": [
@@ -476,8 +524,12 @@ class OnboardRequestHandler(BaseHTTPRequestHandler):
                     "kept_runs": kept_runs,
                     "removed_runs": removed_runs,
                     "removed_tmp_files": int(summary.get("removed_tmp_files", 0)),
+                    "quarantine_deleted_count": int(summary.get("quarantine_deleted_count", 0)),
+                    "quarantine_reclaimed_bytes": int(summary.get("quarantine_reclaimed_bytes", 0)),
+                    "quarantine_kept_count": int(summary.get("quarantine_kept_count", 0)),
                     "bytes_reclaimed": int(summary.get("bytes_reclaimed", 0)),
                     "wal_checkpoint": wal_checkpoint,
+                    "gc_sweep": summary.get("gc_sweep"),
                 },
             )
             return

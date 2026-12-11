@@ -215,6 +215,34 @@
         </article>
       </div>
 
+      <article id="ops-watch-retention-card" class="card m8-ops-dark-card">
+        <div class="m8-card-header">
+          <h2>Autonomous Inbox &amp; Retention</h2>
+          <span id="ops-watch-last-sweep" class="m8-pill">Last Watch Sweep: Never</span>
+        </div>
+        <div class="m8-stat-grid">
+          <div class="m8-stat-tile">
+            <span class="m8-stat-label">Quarantine Disk Usage</span>
+            <strong id="ops-quarantine-usage" class="m8-stat-val">0 files / 0.0 KB</strong>
+          </div>
+          <div class="m8-stat-tile">
+            <span class="m8-stat-label">Last GC Sweep</span>
+            <strong id="ops-last-gc-sweep" class="m8-stat-val">Never</strong>
+          </div>
+          <div class="m8-stat-tile">
+            <span class="m8-stat-label">Watcher Processed</span>
+            <strong id="ops-watch-processed" class="m8-stat-val">0</strong>
+          </div>
+          <div class="m8-stat-tile">
+            <span class="m8-stat-label">Action-Required Escalations</span>
+            <strong id="ops-watch-escalations" class="m8-stat-val m8-stat-accent">0</strong>
+          </div>
+        </div>
+        <div id="ops-watch-recent" class="m8-watch-recent">
+          <span class="m8-muted">No autonomous inbox sweeps recorded yet.</span>
+        </div>
+      </article>
+
       <div class="grid-2">
         <article class="card">
           <h2>Staging GC (<code>onboard gc</code>)</h2>

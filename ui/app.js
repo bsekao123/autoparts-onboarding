@@ -495,10 +495,11 @@
   }
 
   async function loadOps() {
-    const [m, q, b] = await Promise.all([
+    const [m, q, b, ops] = await Promise.all([
       api("/api/ops/metrics"),
       api("/api/ops/queue"),
       api("/api/ops/bottlenecks"),
+      api("/api/ops").catch(() => null),
     ]);
     st.memHitRate = m.mapping_memory_hit_rate ?? st.memHitRate;
     st.llmCalls = m.llm_calls_per_onboarding ?? st.llmCalls;
@@ -593,6 +594,54 @@
             .join("")}</tbody></table>`
         : '<span class="muted">No cohort bottlenecks ranked.</span>';
     }
+
+    if (ops) {
+      const qFiles = Number(ops.quarantine_files_count || 0);
+      const qBytes = Number(ops.quarantine_bytes_total || 0);
+      const qKb = (qBytes / 1024).toFixed(1);
+      const qUsageEl = $("#ops-quarantine-usage");
+      if (qUsageEl) {
+        qUsageEl.textContent = `${qFiles} ${qFiles === 1 ? "file" : "files"} / ${qKb} KB`;
+      }
+      const lastGcTs =
+        ops.last_gc_sweep_at ||
+        (typeof ops.last_gc_sweep === "string"
+          ? ops.last_gc_sweep
+          : ops.last_gc_sweep?.timestamp) ||
+        "Never";
+      const lastGcEl = $("#ops-last-gc-sweep");
+      if (lastGcEl) lastGcEl.textContent = lastGcTs;
+
+      const watchProcEl = $("#ops-watch-processed");
+      if (watchProcEl) watchProcEl.textContent = String(Number(ops.watch_processed_total || 0));
+
+      const escCount = Number(ops.watch_escalations_total || 0);
+      const watchEscEl = $("#ops-watch-escalations");
+      if (watchEscEl) {
+        watchEscEl.textContent = String(escCount);
+        watchEscEl.classList.toggle("m8-stat-alert", escCount > 0);
+      }
+
+      const lastWatchEl = $("#ops-watch-last-sweep");
+      if (lastWatchEl) {
+        lastWatchEl.textContent = `Last Watch Sweep: ${ops.last_watch_sweep_at || "Never"}`;
+      }
+
+      const recentEl = $("#ops-watch-recent");
+      if (recentEl) {
+        const evs = Array.isArray(ops.recent_watch_events) ? ops.recent_watch_events.slice(0, 5) : [];
+        recentEl.innerHTML = evs.length
+          ? `<table class="data-table"><thead><tr><th>Connector</th><th>File</th><th>Case</th><th>Status</th><th>Verdict</th></tr></thead><tbody>${evs
+              .map(
+                (ev) =>
+                  `<tr><td><code>${esc(ev.connector_id)}</code></td><td>${esc(ev.filename)}</td><td>${esc(
+                    ev.triage_case || "-"
+                  )}</td><td>${esc(ev.status)}</td><td>${esc(ev.verdict || "PENDING")}</td></tr>`
+              )
+              .join("")}</tbody></table>`
+          : '<span class="m8-muted">No autonomous inbox sweeps recorded yet.</span>';
+      }
+    }
   }
 
   async function runStagingGc() {
@@ -612,7 +661,9 @@
       const wal = res.wal_checkpoint ? JSON.stringify(res.wal_checkpoint) : "ok";
       setStatus(
         "#ops-gc-status",
-        `GC complete · kept: ${res.kept ?? 0}, removed: ${res.removed ?? 0} · WAL checkpoint: ${wal}`
+        `GC complete · staging kept: ${res.kept ?? 0}, removed: ${res.removed ?? 0} · ` +
+          `quarantine kept: ${res.quarantine_kept_count ?? 0}, deleted: ${res.quarantine_deleted_count ?? 0} · ` +
+          `WAL checkpoint: ${wal}`
       );
       loadOps().catch(() => {});
     } catch (e) {

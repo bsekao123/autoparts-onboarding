@@ -251,6 +251,13 @@ def _migrate_v1(conn: sqlite3.Connection) -> None:
         ) STRICT;
         """,
         """
+        CREATE TABLE IF NOT EXISTS ops_metadata (
+            meta_key TEXT PRIMARY KEY,
+            meta_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        ) STRICT;
+        """,
+        """
         CREATE INDEX IF NOT EXISTS idx_staged_skus_brand_part
         ON staged_skus(supplier_id, brand_norm, part_number_norm, run_id, atp, unit_price);
         """,
@@ -285,6 +292,183 @@ def migrate_db(conn: sqlite3.Connection) -> int:
     return current
 
 
+def ensure_ops_metadata_table(conn: sqlite3.Connection) -> None:
+    """Idempotently ensure the STRICT ops_metadata table exists under schema v1."""
+
+    def _op() -> None:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ops_metadata (
+                meta_key TEXT PRIMARY KEY,
+                meta_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            ) STRICT;
+            """
+        )
+
+    _run_in_write_tx(conn, _op)
+
+
+def set_ops_metadata(
+    conn: sqlite3.Connection,
+    meta_key: str,
+    payload: Mapping[str, Any],
+    *,
+    now_iso: str | None = None,
+) -> None:
+    """Persist a structured JSON metadata value in SQLite ops_metadata."""
+    key = meta_key.strip()
+    if not key:
+        raise StoreValidationError("meta_key must not be empty.")
+    ensure_ops_metadata_table(conn)
+    ts = _utc_now_iso(now_iso)
+    meta_json = json.dumps(dict(payload), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+    def _op() -> None:
+        conn.execute(
+            """
+            INSERT INTO ops_metadata (meta_key, meta_json, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(meta_key) DO UPDATE SET
+                meta_json = excluded.meta_json,
+                updated_at = excluded.updated_at;
+            """,
+            (key, meta_json, ts),
+        )
+
+    _run_in_write_tx(conn, _op)
+
+
+def get_ops_metadata(conn: sqlite3.Connection, meta_key: str) -> dict[str, Any] | None:
+    """Read a structured JSON metadata value from SQLite ops_metadata, if present."""
+    try:
+        row = conn.execute(
+            "SELECT meta_json FROM ops_metadata WHERE meta_key = ? LIMIT 1;",
+            (meta_key,),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    if row is None:
+        return None
+    try:
+        parsed = json.loads(str(row["meta_json"]))
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def record_gc_sweep(
+    conn: sqlite3.Connection,
+    sweep_summary: Mapping[str, Any],
+    *,
+    now_iso: str | None = None,
+) -> dict[str, Any]:
+    """Record a concise gc_sweep audit event in SQLite ops_metadata."""
+    ts = _utc_now_iso(now_iso)
+    event: dict[str, Any] = {
+        "event": "gc_sweep",
+        "timestamp": ts,
+        "keep_last": int(sweep_summary.get("keep_last", 5)),
+        "retention_hours": sweep_summary.get("retention_hours"),
+        "dry_run": bool(sweep_summary.get("dry_run", False)),
+        "staging_removed": len(sweep_summary.get("removed_runs", [])),
+        "staging_kept": len(sweep_summary.get("kept_runs", [])),
+        "quarantine_deleted_count": int(sweep_summary.get("quarantine_deleted_count", 0)),
+        "quarantine_reclaimed_bytes": int(sweep_summary.get("quarantine_reclaimed_bytes", 0)),
+        "quarantine_kept_count": int(sweep_summary.get("quarantine_kept_count", 0)),
+        "bytes_reclaimed": int(sweep_summary.get("bytes_reclaimed", 0)),
+    }
+    set_ops_metadata(conn, "last_gc_sweep", event, now_iso=ts)
+    return event
+
+
+def get_last_gc_sweep(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    """Return the most recent gc_sweep audit event from SQLite metadata."""
+    return get_ops_metadata(conn, "last_gc_sweep")
+
+
+def record_watch_sweep(
+    conn: sqlite3.Connection,
+    *,
+    processed_delta: int = 0,
+    escalations_delta: int = 0,
+    recent_events: Sequence[Mapping[str, Any]] = (),
+    now_iso: str | None = None,
+) -> dict[str, Any]:
+    """Atomically increment and persist autonomous watcher run stats in SQLite metadata."""
+    ensure_ops_metadata_table(conn)
+    ts = _utc_now_iso(now_iso)
+
+    def _op() -> dict[str, Any]:
+        row = conn.execute(
+            "SELECT meta_json FROM ops_metadata WHERE meta_key = 'watch_stats' LIMIT 1;"
+        ).fetchone()
+        existing: dict[str, Any] = {}
+        if row is not None:
+            try:
+                parsed = json.loads(str(row["meta_json"]))
+                if isinstance(parsed, dict):
+                    existing = parsed
+            except json.JSONDecodeError:
+                existing = {}
+
+        prev_processed = int(existing.get("watch_processed_total", 0))
+        prev_escalations = int(existing.get("watch_escalations_total", 0))
+        prev_recent = list(existing.get("recent_events") or [])
+        combined_recent = [dict(ev) for ev in recent_events] + prev_recent
+        updated: dict[str, Any] = {
+            "last_watch_sweep_at": ts,
+            "watch_processed_total": prev_processed + int(processed_delta),
+            "watch_escalations_total": prev_escalations + int(escalations_delta),
+            "recent_events": combined_recent[:20],
+        }
+        meta_json = json.dumps(updated, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        conn.execute(
+            """
+            INSERT INTO ops_metadata (meta_key, meta_json, updated_at)
+            VALUES ('watch_stats', ?, ?)
+            ON CONFLICT(meta_key) DO UPDATE SET
+                meta_json = excluded.meta_json,
+                updated_at = excluded.updated_at;
+            """,
+            (meta_json, ts),
+        )
+        return updated
+
+    return dict(_run_in_write_tx(conn, _op))
+
+
+def get_watch_stats(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Return persisted autonomous watcher telemetry from SQLite metadata."""
+    stored = get_ops_metadata(conn, "watch_stats") or {}
+    return {
+        "last_watch_sweep_at": stored.get("last_watch_sweep_at"),
+        "watch_processed_total": int(stored.get("watch_processed_total", 0)),
+        "watch_escalations_total": int(stored.get("watch_escalations_total", 0)),
+        "recent_events": list(stored.get("recent_events") or []),
+    }
+
+
+def get_quarantine_disk_usage(data_dir: Path | str) -> dict[str, int]:
+    """Return live count and total byte size of quarantine *_rejected_rows.csv files."""
+    resolved = resolve_data_dir(data_dir)
+    q_dir = resolved / "quarantine"
+    files_count = 0
+    bytes_total = 0
+    if q_dir.exists() and q_dir.is_dir():
+        for item in sorted(q_dir.iterdir(), key=lambda p: p.name):
+            if item.is_file() and item.name.endswith("_rejected_rows.csv"):
+                files_count += 1
+                try:
+                    bytes_total += item.stat().st_size
+                except OSError:
+                    pass
+    return {
+        "quarantine_files_count": files_count,
+        "quarantine_bytes_total": bytes_total,
+    }
+
+
 def init_store(data_dir: Path | str | None = None) -> tuple[Path, sqlite3.Connection]:
     """Initialize DATA_DIR directories, open onboard.db, and run migrations."""
     resolved = resolve_data_dir(data_dir)
@@ -295,6 +479,7 @@ def init_store(data_dir: Path | str | None = None) -> tuple[Path, sqlite3.Connec
 
     conn = connect_db(resolved / "onboard.db")
     migrate_db(conn)
+    ensure_ops_metadata_table(conn)
     return resolved, conn
 
 
@@ -932,18 +1117,105 @@ def _dir_size(path: Path) -> int:
     return total
 
 
+PROTECTED_GC_RUN_STATUSES: frozenset[str] = frozenset(
+    {"ACTIVE", "RUNNING", "AWAITING_MAPPING_CONFIRMATION", "HELD"}
+)
+PROTECTED_STAGING_ACTIVE_STATUSES: frozenset[str] = frozenset(
+    {"ACTIVE", "RUNNING", "AWAITING_MAPPING_CONFIRMATION"}
+)
+
+
+def _load_gc_protected_runs(
+    conn: sqlite3.Connection,
+    *,
+    keep_last: int,
+) -> tuple[set[str], set[str], set[str]]:
+    """Return (active_run_ids, active_or_held_run_ids, recent_keep_window_run_ids)."""
+    active_ids: set[str] = set()
+    active_or_held_ids: set[str] = set()
+    recent_ids: set[str] = set()
+    try:
+        status_rows = conn.execute(
+            """
+            SELECT run_id, UPPER(status) AS st
+            FROM pipeline_runs
+            WHERE UPPER(status) IN ('ACTIVE', 'RUNNING', 'AWAITING_MAPPING_CONFIRMATION', 'HELD');
+            """
+        ).fetchall()
+        for r in status_rows:
+            rid = str(r["run_id"] or "")
+            if not rid:
+                continue
+            active_or_held_ids.add(rid)
+            if str(r["st"]) in PROTECTED_STAGING_ACTIVE_STATUSES:
+                active_ids.add(rid)
+
+        if keep_last > 0:
+            recent_rows = conn.execute(
+                """
+                SELECT run_id
+                FROM pipeline_runs
+                ORDER BY started_at DESC, run_id DESC
+                LIMIT ?;
+                """,
+                (int(keep_last),),
+            ).fetchall()
+            recent_ids = {str(r["run_id"]) for r in recent_rows if r["run_id"]}
+    except sqlite3.OperationalError:
+        pass
+    return active_ids, active_or_held_ids, recent_ids
+
+
+def _staging_dir_matches_run_ids(dir_name: str, run_ids: set[str]) -> bool:
+    if not run_ids:
+        return False
+    if dir_name in run_ids:
+        return True
+    for rid in run_ids:
+        if dir_name.startswith(f"snap-{rid}-") or dir_name.startswith(f"{rid}-"):
+            return True
+    return False
+
+
 def gc_staging(
     data_dir: Path | str,
     *,
     keep_last: int = 5,
+    retention_hours: float | None = None,
+    dry_run: bool = False,
+    now_ts: float | None = None,
+    now_iso: str | None = None,
 ) -> dict[str, Any]:
-    """Prune oldest staging directories, clean .tmp uploads, and checkpoint WAL."""
+    """Prune expired staging dirs and quarantine CSVs while protecting active/recent runs."""
     if keep_last < 0:
         raise StoreValidationError("keep_last must be non-negative.")
+    if retention_hours is not None and float(retention_hours) < 0.0:
+        raise StoreValidationError("retention_hours must be non-negative.")
 
     resolved = resolve_data_dir(data_dir)
     staging_dir = resolved / "staging"
+    quarantine_dir = resolved / "quarantine"
     tmp_dir = resolved / "uploads" / ".tmp"
+
+    effective_now = float(now_ts) if now_ts is not None else time.time()
+    cutoff_ts: float | None = (
+        effective_now - float(retention_hours) * 3600.0
+        if retention_hours is not None
+        else None
+    )
+
+    db_path = resolved / "onboard.db"
+    active_run_ids: set[str] = set()
+    protected_status_ids: set[str] = set()
+    recent_db_run_ids: set[str] = set()
+    if db_path.exists():
+        conn_ro = connect_db(db_path)
+        try:
+            active_run_ids, protected_status_ids, recent_db_run_ids = _load_gc_protected_runs(
+                conn_ro, keep_last=keep_last
+            )
+        finally:
+            conn_ro.close()
 
     kept_runs: list[str] = []
     removed_runs: list[str] = []
@@ -954,12 +1226,68 @@ def gc_staging(
         subdirs = [p for p in staging_dir.iterdir() if p.is_dir()]
         subdirs.sort(key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
         for idx, subdir in enumerate(subdirs):
-            if idx < keep_last:
+            is_active = _staging_dir_matches_run_ids(subdir.name, active_run_ids)
+            if is_active or idx < keep_last:
                 kept_runs.append(subdir.name)
-            else:
-                bytes_reclaimed += _dir_size(subdir)
+                continue
+
+            if cutoff_ts is not None:
+                try:
+                    mtime = subdir.stat().st_mtime
+                except OSError:
+                    mtime = effective_now
+                if mtime >= cutoff_ts:
+                    kept_runs.append(subdir.name)
+                    continue
+
+            bytes_reclaimed += _dir_size(subdir)
+            if not dry_run:
                 shutil.rmtree(subdir)
-                removed_runs.append(subdir.name)
+            removed_runs.append(subdir.name)
+
+    quarantine_kept_files: list[str] = []
+    quarantine_deleted_files: list[str] = []
+    quarantine_reclaimed_bytes = 0
+
+    if quarantine_dir.exists() and quarantine_dir.is_dir():
+        q_files = [
+            p
+            for p in quarantine_dir.iterdir()
+            if p.is_file() and p.name.endswith("_rejected_rows.csv")
+        ]
+        q_files.sort(key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+        q_non_status_idx = 0
+        suffix = "_rejected_rows.csv"
+        for q_file in q_files:
+            run_id = q_file.name[: -len(suffix)]
+            if run_id in protected_status_ids:
+                quarantine_kept_files.append(q_file.name)
+                continue
+
+            in_keep_window = (run_id in recent_db_run_ids) or (q_non_status_idx < keep_last)
+            q_non_status_idx += 1
+            if in_keep_window:
+                quarantine_kept_files.append(q_file.name)
+                continue
+
+            if cutoff_ts is not None:
+                try:
+                    mtime = q_file.stat().st_mtime
+                except OSError:
+                    mtime = effective_now
+                if mtime >= cutoff_ts:
+                    quarantine_kept_files.append(q_file.name)
+                    continue
+
+            try:
+                fsize = q_file.stat().st_size
+            except OSError:
+                fsize = 0
+            quarantine_reclaimed_bytes += fsize
+            bytes_reclaimed += fsize
+            if not dry_run:
+                q_file.unlink(missing_ok=True)
+            quarantine_deleted_files.append(q_file.name)
 
     if tmp_dir.exists():
         for item in sorted(tmp_dir.iterdir(), key=lambda p: p.name):
@@ -968,26 +1296,39 @@ def gc_staging(
                     bytes_reclaimed += item.stat().st_size
                 except OSError:
                     pass
-                item.unlink(missing_ok=True)
+                if not dry_run:
+                    item.unlink(missing_ok=True)
                 removed_tmp_files += 1
             elif item.is_dir():
                 bytes_reclaimed += _dir_size(item)
-                shutil.rmtree(item)
+                if not dry_run:
+                    shutil.rmtree(item)
                 removed_tmp_files += 1
 
-    wal_checkpoint: tuple[int, int, int] | None = None
-    db_path = resolved / "onboard.db"
-    if db_path.exists():
-        conn = connect_db(db_path)
-        try:
-            wal_checkpoint = checkpoint_wal(conn)
-        finally:
-            conn.close()
-
-    return {
+    summary: dict[str, Any] = {
+        "keep_last": keep_last,
+        "retention_hours": float(retention_hours) if retention_hours is not None else None,
+        "dry_run": bool(dry_run),
         "kept_runs": kept_runs,
         "removed_runs": removed_runs,
         "removed_tmp_files": removed_tmp_files,
+        "quarantine_deleted_count": len(quarantine_deleted_files),
+        "quarantine_reclaimed_bytes": quarantine_reclaimed_bytes,
+        "quarantine_kept_count": len(quarantine_kept_files),
+        "quarantine_deleted_files": quarantine_deleted_files,
+        "quarantine_kept_files": quarantine_kept_files,
         "bytes_reclaimed": bytes_reclaimed,
-        "wal_checkpoint": wal_checkpoint,
+        "wal_checkpoint": None,
+        "gc_sweep": None,
     }
+
+    if db_path.exists():
+        conn = connect_db(db_path)
+        try:
+            if not dry_run:
+                summary["gc_sweep"] = record_gc_sweep(conn, summary, now_iso=now_iso)
+                summary["wal_checkpoint"] = checkpoint_wal(conn)
+        finally:
+            conn.close()
+
+    return summary

@@ -8,12 +8,18 @@ from .lineage import (
     explain_topic,
     format_sku_lineage_text,
 )
-from .ops import compute_ops_bottlenecks, compute_ops_metrics, compute_ops_queue
+from .ops import (
+    compute_ops_bottlenecks,
+    compute_ops_metrics,
+    compute_ops_overview,
+    compute_ops_queue,
+)
 
 __all__ = [
     "SkuLineageNotFoundError",
     "compute_ops_bottlenecks",
     "compute_ops_metrics",
+    "compute_ops_overview",
     "compute_ops_queue",
     "explain_sku_lineage",
     "explain_topic",

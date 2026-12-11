@@ -21,6 +21,7 @@ from onboard.metrics import (
 from onboard.pipeline import run_pipeline
 from onboard.server import run_server
 from onboard.store import gc_staging, init_store, resolve_data_dir
+from onboard.watch import format_watch_item_json, format_watch_item_text, watch_inbox
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -70,9 +71,91 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     bn_p.add_argument("--data-dir", default=None, help="Optional DATA_DIR override.")
 
-    gc_p = subparsers.add_parser("gc", help="Prune old staging artifacts while keeping recent runs.")
-    gc_p.add_argument("--keep-last", type=int, default=5, help="Number of recent runs to retain.")
+    gc_p = subparsers.add_parser(
+        "gc", help="Prune expired staging artifacts and quarantine CSVs while keeping recent/active runs."
+    )
+    gc_p.add_argument(
+        "--keep-last",
+        "--keep-runs",
+        dest="keep_last",
+        type=int,
+        default=5,
+        help="Number of recent runs to retain (default: 5).",
+    )
+    gc_p.add_argument(
+        "--retention-hours",
+        type=float,
+        default=None,
+        help="Only prune artifacts older than this retention threshold in hours.",
+    )
+    gc_p.add_argument(
+        "--dry-run",
+        action="store_true",
+        default=False,
+        help="Report eligible staging/quarantine deletions without removing files.",
+    )
+    gc_p.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        default=False,
+        help="Emit structured JSON summary (default unless --format text).",
+    )
+    gc_p.add_argument(
+        "--format",
+        choices=("json", "text"),
+        default="json",
+        help="Output format (json or text).",
+    )
     gc_p.add_argument("--data-dir", default=None, help="Optional DATA_DIR override.")
+
+    watch_p = subparsers.add_parser(
+        "watch",
+        help="Monitor supplier inbox drop-folders and run autonomous onboarding.",
+    )
+    watch_p.add_argument(
+        "--inbox-dir",
+        default=None,
+        help="Supplier drop-folder root (default: <data_dir>/inbox).",
+    )
+    watch_p.add_argument(
+        "--poll-interval",
+        type=float,
+        default=2.0,
+        help="Polling interval in seconds (default: 2.0).",
+    )
+    watch_p.add_argument(
+        "--once",
+        action="store_true",
+        default=False,
+        help="Process all currently pending files once and exit cleanly.",
+    )
+    watch_p.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        default=False,
+        help="Emit structured JSON summary per processed file.",
+    )
+    watch_p.add_argument(
+        "--max-files",
+        type=int,
+        default=50,
+        help="Maximum files to process per sweep cycle (default: 50).",
+    )
+    watch_p.add_argument("--data-dir", default=None, help="Optional DATA_DIR override.")
+    watch_p.add_argument("--clock", default=None, help="Optional frozen ISO-8601 UTC timestamp.")
+    watch_p.add_argument(
+        "--stability-delay",
+        type=float,
+        default=0.05,
+        help="Seconds between size stability checks (default: 0.05).",
+    )
+    watch_p.add_argument(
+        "--workbench-url",
+        default="http://127.0.0.1:8000",
+        help="Workbench base URL for Action-Required escalation deep-links.",
+    )
 
     explain_p = subparsers.add_parser(
         "explain", help="Explain a gate check, ADR, or trace a staged SKU lineage."
@@ -144,7 +227,14 @@ def _handle_serve(args: argparse.Namespace) -> int:
 def _handle_gc(args: argparse.Namespace) -> int:
     data_dir = resolve_data_dir(getattr(args, "data_dir", None))
     keep_last = int(args.keep_last)
-    summary = gc_staging(data_dir, keep_last=keep_last)
+    retention_hours = getattr(args, "retention_hours", None)
+    dry_run = bool(getattr(args, "dry_run", False))
+    summary = gc_staging(
+        data_dir,
+        keep_last=keep_last,
+        retention_hours=retention_hours,
+        dry_run=dry_run,
+    )
     cp = summary.get("wal_checkpoint")
     wal_checkpoint = (
         {"busy": int(cp[0]), "log": int(cp[1]), "checkpointed": int(cp[2])}
@@ -156,16 +246,94 @@ def _handle_gc(args: argparse.Namespace) -> int:
     payload = {
         "data_dir": str(data_dir),
         "keep_last": keep_last,
+        "retention_hours": summary.get("retention_hours"),
+        "dry_run": dry_run,
         "kept": len(kept_runs),
         "removed": len(removed_runs),
         "removed_paths": [str(data_dir / "staging" / run_name) for run_name in removed_runs],
         "kept_runs": kept_runs,
         "removed_runs": removed_runs,
         "removed_tmp_files": int(summary.get("removed_tmp_files", 0)),
+        "quarantine_deleted_count": int(summary.get("quarantine_deleted_count", 0)),
+        "quarantine_reclaimed_bytes": int(summary.get("quarantine_reclaimed_bytes", 0)),
+        "quarantine_kept_count": int(summary.get("quarantine_kept_count", 0)),
+        "quarantine_deleted_files": list(summary.get("quarantine_deleted_files", [])),
+        "quarantine_kept_files": list(summary.get("quarantine_kept_files", [])),
         "bytes_reclaimed": int(summary.get("bytes_reclaimed", 0)),
         "wal_checkpoint": wal_checkpoint,
+        "gc_sweep": summary.get("gc_sweep"),
     }
-    print(json.dumps(payload, sort_keys=True, ensure_ascii=False))
+    emit_text = getattr(args, "format", "json") == "text" and not bool(getattr(args, "as_json", False))
+    if emit_text:
+        mode = "DRY-RUN" if dry_run else "SWEEP"
+        print(
+            f"GC {mode} complete (data_dir={data_dir}, keep_last={keep_last}, "
+            f"retention_hours={summary.get('retention_hours')})"
+        )
+        print(
+            f"  staging: kept={payload['kept']} removed={payload['removed']} "
+            f"tmp_removed={payload['removed_tmp_files']}"
+        )
+        print(
+            f"  quarantine: quarantine_deleted_count={payload['quarantine_deleted_count']} "
+            f"quarantine_reclaimed_bytes={payload['quarantine_reclaimed_bytes']} "
+            f"quarantine_kept_count={payload['quarantine_kept_count']}"
+        )
+        print(f"  bytes_reclaimed={payload['bytes_reclaimed']}")
+    else:
+        print(json.dumps(payload, sort_keys=True, ensure_ascii=False))
+    return 0
+
+
+def _handle_watch(args: argparse.Namespace) -> int:
+    as_json = bool(getattr(args, "as_json", False))
+    emitted = 0
+
+    def _emit(item: dict[str, object]) -> None:
+        nonlocal emitted
+        emitted += 1
+        if as_json:
+            print(format_watch_item_json(item), flush=True)
+        else:
+            print(format_watch_item_text(item), flush=True)
+
+    summary = watch_inbox(
+        data_dir=getattr(args, "data_dir", None),
+        inbox_dir=getattr(args, "inbox_dir", None),
+        poll_interval=float(args.poll_interval),
+        once=bool(args.once),
+        max_files=int(args.max_files),
+        stability_delay=float(args.stability_delay),
+        clock=getattr(args, "clock", None),
+        workbench_url=str(args.workbench_url),
+        on_file_processed=_emit,
+    )
+
+    if emitted == 0:
+        if as_json:
+            print(
+                json.dumps(
+                    {
+                        "event": "watch_sweep",
+                        "inbox_dir": summary.get("inbox_dir"),
+                        "processed_count": 0,
+                        "escalations_count": 0,
+                        "last_watch_sweep_at": summary.get("last_watch_sweep_at"),
+                        "watch_processed_total": summary.get("watch_processed_total", 0),
+                        "watch_escalations_total": summary.get("watch_escalations_total", 0),
+                    },
+                    sort_keys=True,
+                    ensure_ascii=False,
+                ),
+                flush=True,
+            )
+        else:
+            print(
+                f"[watch] sweep complete: 0 pending files in {summary.get('inbox_dir')} "
+                f"(total_processed={summary.get('watch_processed_total', 0)}, "
+                f"total_escalations={summary.get('watch_escalations_total', 0)})",
+                flush=True,
+            )
     return 0
 
 
@@ -230,6 +398,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _handle_serve(args)
     if args.command == "gc":
         return _handle_gc(args)
+    if args.command == "watch":
+        return _handle_watch(args)
     if args.command in ("metrics", "queue", "bottleneck"):
         return _handle_ops(args.command, args)
     if args.command == "explain":

@@ -42,7 +42,7 @@
         </select>
       </div>
       <span id="run-summary" class="run-meta" role="status" aria-live="polite">No active run</span>
-      <button id="header-telemetry" type="button" class="run-meta telemetry-pill telemetry-btn" aria-label="View cohort bottlenecks and telemetry">Mem: — · AI: — · Btl: —</button>
+      <button id="header-telemetry" type="button" class="run-meta telemetry-pill telemetry-btn" aria-label="View cohort bottlenecks and telemetry">Map Cache: — · AI Calls: — · Blocker: —</button>
     </div>
   </div>
 
@@ -96,9 +96,17 @@
 
           <div class="m7-toggle-box">
             <div class="m7-toggle-copy">
-              <label for="chk-quarantine-rows" class="m7-toggle-label">
-                Auto-Quarantine Invalid Rows (&le;10% defect cap)
-              </label>
+              <div class="title-with-help">
+                <label for="chk-quarantine-rows" class="m7-toggle-label">
+                  Auto-Quarantine Invalid Rows (&le;10% defect cap)
+                </label>
+                <details class="help-disclosure">
+                  <summary aria-label="About Auto-Quarantine 10% cap">?</summary>
+                  <div class="help-disclosure-body">
+                    When &le;10% of rows fail price or quantity validation, valid SKUs advance while bad rows export to a downloadable CSV. Systemic failures (&gt;10% defects, blank brands, or 0% ACES fitment) still block.
+                  </div>
+                </details>
+              </div>
               <p class="m7-toggle-desc">
                 Isolates row-level price/quantity defects when &le;10% of rows fail; systemic errors still block.
               </p>
@@ -206,9 +214,17 @@
         </div>
       </div>
 
-      <div class="grid-2">
+      <div class="grid-2 inspector-diag-grid">
         <article class="card">
-          <h2>ACES / PIES Fitment Coverage</h2>
+          <div class="title-with-help">
+            <h2>ACES / PIES Fitment Coverage</h2>
+            <details class="help-disclosure">
+              <summary aria-label="About ACES and PIES coverage thresholds">?</summary>
+              <div class="help-disclosure-body">
+                <strong>ACES</strong> maps parts to vehicle Year/Make/Model/Engine search (&ge;80% required to publish). <strong>PIES</strong> measures catalog product attributes (brand, description, category, weight).
+              </div>
+            </details>
+          </div>
           <p class="card-subtitle">Vehicle Year/Make/Model fitment &amp; product attribute completeness.</p>
           <div class="meter-row">
             <span id="aces-label">ACES Fitment</span>
@@ -224,15 +240,17 @@
         </article>
 
         <article class="card">
-          <h2>SPC Anomaly Badges</h2>
+          <div class="title-with-help">
+            <h2>SPC Anomaly Badges</h2>
+            <details class="help-disclosure">
+              <summary aria-label="About Statistical Process Control anomalies">?</summary>
+              <div class="help-disclosure-body">
+                <strong>Statistical Process Control (SPC)</strong> flags feed-wide anomalies—such as &ge;10&times; median price spikes, stock cliffs to zero, or constant-quantity traps—separately from hard schema errors.
+              </div>
+            </details>
+          </div>
           <p class="card-subtitle">Statistical process control alerts (10&times; price spikes, stock cliffs, constant-quantity traps) shown separately from schema syntax errors.</p>
           <div id="spc-badges" class="badge-strip"><span class="muted">Run Gate 1 &amp; Gate 2 to evaluate statistical anomalies.</span></div>
-          <div class="section-divider"></div>
-          <h3>One-Email Supplier Diagnostic</h3>
-          <div class="actions">
-            <button id="btn-copy-email" type="button" class="btn-primary" disabled>Copy One-Email Supplier Diagnostic</button>
-            <span id="copy-status" class="muted" role="status" aria-live="polite"></span>
-          </div>
           <div id="m7-remediation-summary" class="m7-summary-box hidden">
             <div class="m7-summary-row">
               <span id="m7-remediation-badges" class="m7-badges"></span>
@@ -241,9 +259,22 @@
               </a>
             </div>
           </div>
-          <pre id="one-email-box" class="code-box">Run Gate 1 &amp; Gate 2 to generate diagnostic...</pre>
         </article>
       </div>
+
+      <article class="card">
+        <div class="card-header-bar">
+          <div>
+            <h2>One-Email Supplier Diagnostic</h2>
+            <p class="card-subtitle">Complete Gate 1 + Gate 2 defect report ready to send to the supplier in a single turnaround.</p>
+          </div>
+          <div class="actions-inline">
+            <span id="copy-status" class="muted" role="status" aria-live="polite"></span>
+            <button id="btn-copy-email" type="button" class="btn-primary" disabled>Copy One-Email Supplier Diagnostic</button>
+          </div>
+        </div>
+        <pre id="one-email-box" class="code-box one-email-code-box">Run Gate 1 &amp; Gate 2 to generate diagnostic...</pre>
+      </article>
 
       <article class="card">
         <div class="card-header-bar">
@@ -282,14 +313,14 @@
           <table id="findings-table" class="data-table mobile-stack-table">
             <thead>
               <tr>
-                <th>Gate</th>
-                <th>Line</th>
+                <th aria-sort="none"><button type="button" class="th-sort-btn" data-sort-key="gate">Gate</button></th>
+                <th aria-sort="none"><button type="button" class="th-sort-btn" data-sort-key="line">Line</button></th>
                 <th>SKU</th>
                 <th>Check ID</th>
-                <th>Severity</th>
+                <th aria-sort="ascending"><button type="button" class="th-sort-btn" data-sort-key="severity">Severity</button></th>
                 <th>Category</th>
                 <th>Message</th>
-                <th>Count / Cap</th>
+                <th aria-sort="none"><button type="button" class="th-sort-btn" data-sort-key="count">Count / Cap</button></th>
               </tr>
             </thead>
             <tbody id="findings-tbody">
@@ -327,7 +358,7 @@
           </div>
           <div class="actions-inline">
             <span id="pub-sum-verdict-badge" class="verdict-badge">PENDING</span>
-            <button id="btn-pub-copy-email" type="button" class="btn-primary hidden">Copy One-Email Diagnostic</button>
+            <button id="btn-pub-copy-email" type="button" class="btn-secondary hidden">Copy One-Email Diagnostic</button>
             <button id="btn-pub-review-inspector" type="button" class="btn-secondary">Inspect Gate Findings</button>
           </div>
         </div>
@@ -430,7 +461,15 @@
 
       <div class="grid-2">
         <article class="card">
-          <h2>KPI Metrics &amp; Goodhart Guards</h2>
+          <div class="title-with-help">
+            <h2>KPI Metrics &amp; Goodhart Guards</h2>
+            <details class="help-disclosure">
+              <summary aria-label="About Goodhart Anti-Gaming Guards">?</summary>
+              <div class="help-disclosure-body">
+                <strong>Goodhart Guards</strong> enforce hard safety invariants preventing metric gaming—such as padding generic vehicle fitment, waiving critical gate blocks, or leaking raw feeds to LLMs.
+              </div>
+            </details>
+          </div>
           <div id="ops-metrics-box" class="kv-list"></div>
           <div id="ops-goodhart-box" class="goodhart-box">
             <span class="muted">Loading Goodhart Guards...</span>
@@ -480,8 +519,15 @@
           <button id="btn-lineage-back" type="button" class="btn-ghost-sm hidden">&larr; Back to Findings</button>
         </div>
         <div class="lineage-form-row">
-          <label for="explain-supplier">Supplier ID
-            <input id="explain-supplier" type="text" value="sup_nexpart_midwest" placeholder="e.g. sup_nexpart_midwest">
+          <label for="explain-supplier">Supplier
+            <input id="explain-supplier" type="text" list="explain-supplier-list" value="sup_nexpart_midwest" placeholder="Select or enter supplier ID">
+            <datalist id="explain-supplier-list">
+              <option value="sup_nexpart_midwest">Midwest Nexpart (Class A)</option>
+              <option value="sup_apex_erp_national">Apex National ERP (Class B)</option>
+              <option value="sup_velocity_custom_api">Velocity Custom API (Class C)</option>
+              <option value="sup_heritage_flatfile">Heritage Flat File (Class D)</option>
+              <option value="sup_independent_garage_xlsx">Garage Spreadsheet (Class E)</option>
+            </datalist>
           </label>
           <label for="explain-sku">SKU / Part Number
             <input id="explain-sku" type="text" placeholder="e.g. BOSCH:SPK4410 (Press /)">
@@ -518,23 +564,26 @@
   <footer class="workbench-footer">
     <span class="footer-note">AutoParts.com Supplier Onboarding Workbench</span>
     <div class="shortcuts-anchor">
-      <button id="btn-shortcuts-toggle" type="button" class="btn-ghost-sm shortcuts-trigger" aria-expanded="false" aria-controls="shortcuts-popover">
+      <button id="btn-shortcuts-toggle" type="button" class="btn-ghost-sm shortcuts-trigger" aria-haspopup="dialog" aria-controls="shortcuts-dialog">
         <kbd>?</kbd> Keyboard Shortcuts
       </button>
-      <div id="shortcuts-popover" class="shortcuts-popover hidden" role="region" aria-label="Keyboard shortcuts">
-        <div class="shortcuts-popover-header">
-          <strong>Keyboard Shortcuts</strong>
-          <button id="btn-shortcuts-close" type="button" class="btn-ghost-sm" aria-label="Close keyboard shortcuts">Close</button>
-        </div>
-        <dl class="shortcuts-list">
-          <div><dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Switch top-level tabs</dd></div>
-          <div><dt><kbd>/</kbd></dt><dd>Focus Findings search or SKU lookup</dd></div>
-          <div><dt><kbd>Esc</kbd></dt><dd>Close dialog or clear Findings filters</dd></div>
-          <div><dt><kbd>?</kbd></dt><dd>Toggle this shortcut legend</dd></div>
-        </dl>
-      </div>
     </div>
   </footer>
+
+  <dialog id="shortcuts-dialog" class="shortcuts-dialog" aria-labelledby="shortcuts-dialog-title">
+    <div class="shortcuts-dialog-inner">
+      <div class="shortcuts-popover-header">
+        <h2 id="shortcuts-dialog-title">Keyboard Shortcuts</h2>
+        <button id="btn-shortcuts-close" type="button" class="btn-secondary" aria-label="Close keyboard shortcuts">Close</button>
+      </div>
+      <dl class="shortcuts-list">
+        <div><dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Switch top-level tabs</dd></div>
+        <div><dt><kbd>/</kbd></dt><dd>Focus Findings search or SKU lookup</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>Close dialog or clear Findings filters</dd></div>
+        <div><dt><kbd>?</kbd></dt><dd>Toggle this keyboard shortcuts legend</dd></div>
+      </dl>
+    </div>
+  </dialog>
 
   <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-desc">
     <form method="dialog" class="confirm-dialog-inner">

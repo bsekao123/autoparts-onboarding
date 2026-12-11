@@ -23,6 +23,48 @@
     sup_independent_garage_xlsx: "Garage Spreadsheet",
   };
 
+  const CONNECTOR_LABELS = {
+    conn_class_a_nexpart: "Class A · Nexpart XML",
+    conn_class_b_erp: "Class B · Major ERP",
+    conn_class_c_rest_api: "Class C · Custom REST API",
+    conn_class_d_legacy_flat: "Class D · Legacy Flat File",
+    conn_class_e_spreadsheet: "Class E · Independent Spreadsheet",
+  };
+
+  const STATUS_LABELS = {
+    RUNNING: "Running",
+    AWAITING_MAPPING_CONFIRMATION: "Needs Mapping",
+    COMPLETED: "Completed",
+    HELD: "Held",
+    PUBLISHED: "Published",
+    ROLLED_BACK: "Rolled Back",
+    FAILED: "Failed",
+    STAGED: "Staged",
+  };
+
+  const VERDICT_LABELS = {
+    PASS: "PASS",
+    WARN: "WARN",
+    WARN_APPROVED: "WARN (Approved)",
+    BLOCK: "BLOCK",
+    PENDING: "PENDING",
+  };
+
+  const GATE_LABELS = {
+    gate1: "Gate 1",
+    gate2: "Gate 2",
+  };
+
+  const CATEGORY_LABELS = {
+    schema: "Schema",
+    fitment: "Fitment",
+    encoding: "Encoding",
+    freshness: "Freshness",
+    spc_anomaly: "SPC Anomaly",
+    pricing: "Pricing",
+    inventory: "Inventory",
+  };
+
   const CANONICAL_FIELD_GROUPS = [
     {
       label: "Part Identity",
@@ -89,7 +131,9 @@
     lastSeq: 0,
     unseen: [],
     allFindings: [],
+    findingsSort: { key: "severity", dir: "asc" },
     knownRuns: [],
+    connectors: [],
     oneEmailLoaded: false,
     copyTimer: null,
     lineageContext: null,
@@ -109,8 +153,44 @@
   const esc = (s) =>
     String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
+  function humanizeSlug(raw, prefixRegex = /^(sup|conn)_/) {
+    return String(raw || "")
+      .replace(prefixRegex, "")
+      .replace(/[_-]+/g, " ")
+      .replace(/\b\w/g, (ch) => ch.toUpperCase())
+      .trim();
+  }
+
   function friendlySupplier(id) {
-    return SUPPLIER_NAMES[id] || id || "Unknown Supplier";
+    if (!id) return "Unknown Supplier";
+    return SUPPLIER_NAMES[id] || humanizeSlug(id, /^sup_/);
+  }
+
+  function friendlyConnector(id, supplierClass = "") {
+    if (!id) return "—";
+    if (CONNECTOR_LABELS[id]) return CONNECTOR_LABELS[id];
+    const cls = supplierClass ? `Class ${supplierClass} · ` : "";
+    return `${cls}${humanizeSlug(id, /^conn_/)}`;
+  }
+
+  function humanStatus(s) {
+    const key = String(s || "").toUpperCase();
+    return STATUS_LABELS[key] || humanizeSlug(key, /^$/);
+  }
+
+  function humanVerdict(v) {
+    const key = String(v || "").toUpperCase();
+    return VERDICT_LABELS[key] || key || "PENDING";
+  }
+
+  function humanGate(g) {
+    const key = String(g || "").toLowerCase();
+    return GATE_LABELS[key] || g || "—";
+  }
+
+  function humanCategory(c) {
+    const key = String(c || "").toLowerCase();
+    return CATEGORY_LABELS[key] || humanizeSlug(key, /^$/);
   }
 
   function formatShortTime(iso) {
@@ -302,10 +382,10 @@
     const btl = st.activeBottleneckId || "—";
     const el = $("#header-telemetry");
     if (!el) return;
-    el.textContent = `Mem: ${mem} · AI: ${llm} · Btl: ${btl}`;
+    el.textContent = `Map Cache: ${mem} · AI Calls: ${llm} · Blocker: ${btl}`;
     const desc = st.activeBottleneckDesc ? ` (${st.activeBottleneckDesc})` : "";
-    el.title = `Mapping Memory Hit Rate: ${mem} · AI Calls: ${llm} · Top Bottleneck: ${btl}${desc}. Click to view Bottlenecks.`;
-    el.setAttribute("aria-label", `Mapping memory ${mem}, AI calls ${llm}, active bottleneck ${btl}${desc}. Open Ops Telemetry.`);
+    el.title = `Cohort Mapping Memory Hit Rate: ${mem} · AI Calls/Onboarding: ${llm} · Top Cohort Bottleneck: ${btl}${desc}. Click to view Bottlenecks.`;
+    el.setAttribute("aria-label", `Cohort mapping cache ${mem}, AI calls ${llm}, top blocker ${btl}${desc}. Open Ops Telemetry.`);
   }
 
   function setTab(name, { updateHash = true } = {}) {
@@ -594,11 +674,48 @@
     }
     try {
       const cRes = await api("/api/connectors");
-      (cRes.connectors || []).forEach((c) => {
+      const connectors = Array.isArray(cRes.connectors) ? cRes.connectors : [];
+      st.connectors = connectors;
+      connectors.forEach((c) => {
+        if (c.supplier_id && !SUPPLIER_NAMES[c.supplier_id]) {
+          SUPPLIER_NAMES[c.supplier_id] = humanizeSlug(c.supplier_id, /^sup_/);
+        }
+        if (c.connector_id && !CONNECTOR_LABELS[c.connector_id]) {
+          CONNECTOR_LABELS[c.connector_id] = friendlyConnector(c.connector_id, c.supplier_class || "");
+        }
         if (c.connector_id && c.auto_remediation) {
           st.connectorDefaults[c.connector_id] = Boolean(c.auto_remediation.quarantine_invalid_rows);
         }
       });
+      if (connectors.length > 0) {
+        const presetSel = $("#preset-select");
+        if (presetSel) {
+          const prevVal = presetSel.value;
+          presetSel.innerHTML = connectors
+            .map((c) => {
+              const val = `${c.supplier_id}|${c.connector_id}`;
+              const label = `${friendlyConnector(c.connector_id, c.supplier_class)} (${friendlySupplier(c.supplier_id)})`;
+              return `<option value="${esc(val)}">${esc(label)}</option>`;
+            })
+            .join("");
+          if (Array.from(presetSel.options).some((o) => o.value === prevVal)) {
+            presetSel.value = prevVal;
+          }
+        }
+        const dl = $("#explain-supplier-list");
+        if (dl) {
+          const seenSup = new Set();
+          dl.innerHTML = connectors
+            .filter((c) => c.supplier_id && !seenSup.has(c.supplier_id) && seenSup.add(c.supplier_id))
+            .map(
+              (c) =>
+                `<option value="${esc(c.supplier_id)}">${esc(friendlySupplier(c.supplier_id))} (Class ${esc(
+                  c.supplier_class || "?"
+                )})</option>`
+            )
+            .join("");
+        }
+      }
       syncQuarantineToggleDefault();
     } catch (_) {}
     await loadOps().catch(() => {});
@@ -660,12 +777,31 @@
       const hasBom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
       const isXlsxPk = bytes[0] === 0x50 && bytes[1] === 0x4b;
       const decoded = new TextDecoder("utf-8", { fatal: false }).decode(bytes).replace(/^\ufeff/, "");
+      const trimmed = decoded.trimStart();
       const firstLine = (decoded.split(/\r?\n/)[0] || "").slice(0, 180);
-      const isXml = !isXlsxPk && firstLine.trimStart().startsWith("<");
+      const isXml = !isXlsxPk && trimmed.startsWith("<");
+      const isJson = !isXlsxPk && !isXml && (trimmed.startsWith("{") || trimmed.startsWith("["));
+      let jsonPreview = null;
+      if (isJson) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (Array.isArray(parsed)) {
+            const firstKeys = parsed[0] && typeof parsed[0] === "object" ? Object.keys(parsed[0]).slice(0, 6) : [];
+            jsonPreview = `Array (${parsed.length} items${firstKeys.length ? ` · keys: ${firstKeys.join(", ")}` : ""})`;
+          } else if (parsed && typeof parsed === "object") {
+            const keys = Object.keys(parsed).slice(0, 6);
+            jsonPreview = `Object (keys: ${keys.join(", ") || "empty"})`;
+          }
+        } catch (_) {
+          jsonPreview = trimmed.startsWith("[") ? "JSON Array (streaming preview)" : "JSON Object (streaming preview)";
+        }
+      }
       const formatGuess = isXlsxPk
         ? "Excel Workbook (.xlsx)"
         : isXml
         ? "XML Feed"
+        : isJson
+        ? `JSON Feed (${trimmed.startsWith("[") ? "Array" : "Object"})`
         : `Delimited (${[",", "\t", "|", ";"].sort((a, b) => firstLine.split(b).length - firstLine.split(a).length)[0]})`;
       const withinCap = file.size <= MAX_BYTES;
       const summaryEl = $("#preflight-summary");
@@ -676,6 +812,7 @@
           ["Size Check (≤ 50 MB)", `${(file.size / 1024).toFixed(1)} KB — ${withinCap ? "PASS" : "EXCEEDS CAP"}`],
           ["Detected Structure", formatGuess],
           ["UTF-8 BOM", hasBom ? "Present (auto-stripped by engine)" : "None"],
+          ...(jsonPreview ? [["JSON Preview", jsonPreview]] : []),
         ]
           .map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`)
           .join("");
@@ -690,7 +827,7 @@
           within_50mb_cap: withinCap,
           utf8_bom: hasBom ? "Present" : "None",
           detected_structure: formatGuess,
-          header_preview: isXlsxPk ? "(binary XLSX PK zip archive)" : firstLine,
+          header_preview: isXlsxPk ? "(binary XLSX PK zip archive)" : jsonPreview || firstLine,
         },
         null,
         2
@@ -857,10 +994,43 @@
     });
   }
 
+  function compareFindings(a, b) {
+    const sevRank = (r) => (String(r.severity || "").toUpperCase() === "CRITICAL" ? 0 : 1);
+    const gateRank = (r) => (String(r.gate || "").toLowerCase() === "gate1" ? 0 : 1);
+    const lineRank = (r) => {
+      const n = Number(r.line_number);
+      return Number.isFinite(n) && n > 0 ? n : 9999999;
+    };
+    const { key, dir } = st.findingsSort;
+    const mult = dir === "desc" ? -1 : 1;
+
+    let cmp = 0;
+    if (key === "gate") cmp = gateRank(a) - gateRank(b);
+    else if (key === "line") cmp = lineRank(a) - lineRank(b);
+    else if (key === "count") cmp = Number(a.total_failure_count || 0) - Number(b.total_failure_count || 0);
+    else cmp = sevRank(a) - sevRank(b);
+
+    if (cmp !== 0) return cmp * mult;
+    if (sevRank(a) !== sevRank(b)) return sevRank(a) - sevRank(b);
+    if (gateRank(a) !== gateRank(b)) return gateRank(a) - gateRank(b);
+    if (lineRank(a) !== lineRank(b)) return lineRank(a) - lineRank(b);
+    return String(a.check_id || "").localeCompare(String(b.check_id || ""));
+  }
+
+  function updateFindingsSortHeaders() {
+    document.querySelectorAll("#findings-table th").forEach((th) => {
+      const btn = th.querySelector(".th-sort-btn");
+      if (!btn) return;
+      const isCur = btn.dataset.sortKey === st.findingsSort.key;
+      th.setAttribute("aria-sort", isCur ? (st.findingsSort.dir === "asc" ? "ascending" : "descending") : "none");
+    });
+  }
+
   function renderFindingsTable() {
     const tbody = $("#findings-tbody");
     const countLabel = $("#findings-count-label");
     if (!tbody) return;
+    updateFindingsSortHeaders();
     if (!st.runId) {
       tbody.innerHTML = `<tr><td colspan="8" class="table-empty">No findings loaded. Start a run or select one from the Run Switcher.</td></tr>`;
       if (countLabel) countLabel.textContent = "0 findings";
@@ -870,15 +1040,19 @@
     const gate = $("#filter-gate")?.value || "ALL";
     const q = ($("#findings-search")?.value || "").trim().toLowerCase();
 
-    const filtered = st.allFindings.filter((r) => {
-      if (sev !== "ALL" && String(r.severity || "").toUpperCase() !== sev) return false;
-      if (gate !== "ALL" && String(r.gate || "").toLowerCase() !== gate) return false;
-      if (q) {
-        const hay = `${r.sku || ""} ${r.check_id || ""} ${r.message || ""} ${r.category || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    const filtered = st.allFindings
+      .filter((r) => {
+        if (sev !== "ALL" && String(r.severity || "").toUpperCase() !== sev) return false;
+        if (gate !== "ALL" && String(r.gate || "").toLowerCase() !== gate) return false;
+        if (q) {
+          const hay = `${r.sku || ""} ${r.check_id || ""} ${r.message || ""} ${r.category || ""} ${humanCategory(
+            r.category
+          )}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort(compareFindings);
 
     if (countLabel) {
       countLabel.textContent =
@@ -906,12 +1080,12 @@
           : "—";
         const sevCls = r.severity === "CRITICAL" ? "badge-err" : "badge-warn";
         return (
-          `<tr><td data-label="Gate">${esc(r.gate)}</td>` +
+          `<tr><td data-label="Gate">${esc(humanGate(r.gate))}</td>` +
           `<td data-label="Line" class="num-cell">${esc(lineText)}</td>` +
           `<td data-label="SKU">${skuCell}</td>` +
           `<td data-label="Check ID"><code>${esc(r.check_id)}</code></td>` +
           `<td data-label="Severity"><span class="${sevCls}">${esc(r.severity)}</span></td>` +
-          `<td data-label="Category">${esc(r.category)}</td>` +
+          `<td data-label="Category">${esc(humanCategory(r.category))}</td>` +
           `<td data-label="Message">${esc(r.message)}</td>` +
           `<td data-label="Count / Cap" class="num-cell">${esc(r.total_failure_count)}${
             r.is_capped ? " (capped)" : ""
@@ -970,7 +1144,7 @@
         ? `Ready for Two-Key Publish (${supLabel})`
         : `Review Warnings Before Publish (${supLabel})`;
       $("#verdict-hero-meta").textContent =
-        `Status: ${status} · Critical: ${totalCrit} · Warnings: ${totalWarn} · ACES Fitment: ${acesPct}%`;
+        `Status: ${humanStatus(status)} · Critical: ${totalCrit} · Warnings: ${totalWarn} · ACES Fitment: ${acesPct}%`;
       $("#btn-hero-to-publish")?.classList.toggle(
         "hidden",
         isBlocked || isRolledBack || isFailed || status === "AWAITING_MAPPING_CONFIRMATION"
@@ -988,8 +1162,8 @@
       const pb = $("#pub-sum-verdict-badge");
       pb.textContent = badgeText;
       pb.className = `verdict-badge ${badgeTone}`;
-      $("#pub-sum-supplier").textContent = `${supLabel} (${run.connector_id})`;
-      $("#pub-sum-run-sha").textContent = `${status} · ${(run.input_sha256 || "—").slice(0, 12)}`;
+      $("#pub-sum-supplier").textContent = `${supLabel} (${friendlyConnector(run.connector_id)})`;
+      $("#pub-sum-run-sha").textContent = `${humanStatus(status)} · ${(run.input_sha256 || "—").slice(0, 12)}`;
       $("#pub-sum-defects").textContent = `${totalCrit} critical / ${totalWarn} warning${totalWarn === 1 ? "" : "s"}`;
       $("#pub-sum-fitment").textContent = `ACES ${acesPct}% · PIES ${piesPct}%`;
       $("#pub-sum-skus").textContent = `${totalSkus} staged / ${quarantinedCount} quarantined`;
@@ -1067,9 +1241,11 @@
     const box = $("#receipt-summary");
     if (!box || !receipt) return;
     box.classList.remove("hidden");
+    const rawWho = String(receipt.who || "").trim();
+    const whoLabel = !rawWho || RESERVED_ACTORS.has(rawWho.toLowerCase()) ? "Automated Gate Hold" : rawWho;
     box.innerHTML = [
-      ["Action / Status", `${receipt.what || "—"} (${receipt.status || "—"})`],
-      ["Signed By", receipt.who || "—"],
+      ["Action / Status", `${humanStatus(receipt.what || "—")} (${humanStatus(receipt.status || "—")})`],
+      ["Signed By", whoLabel],
       ["Snapshot ID", receipt.snapshot_id || "—"],
       ["SKU Count", String(receipt.sku_count ?? 0)],
       ["Config Version", receipt.config_version || "—"],
@@ -1150,6 +1326,26 @@
     }
   }
 
+  async function extractUnseenHeadersFromSSE(runId) {
+    try {
+      const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/events`);
+      if (!res.ok) return [];
+      const text = await res.text();
+      let found = [];
+      text.split(/\r?\n/).forEach((line) => {
+        if (!line.startsWith("data:")) return;
+        try {
+          const ev = JSON.parse(line.slice(5).trim());
+          const headers = ev?.payload?.unseen_headers;
+          if (Array.isArray(headers) && headers.length > 0) found = headers;
+        } catch (_) {}
+      });
+      return found;
+    } catch (_) {
+      return [];
+    }
+  }
+
   async function refreshRun(runId) {
     const encId = encodeURIComponent(runId);
     const [run, f, mail, receipt] = await Promise.all([
@@ -1163,15 +1359,31 @@
     st.runData = run;
     st.findingsData = f;
     st.receiptData = receipt;
-    st.snapshotId = receipt?.snapshot_id || st.snapshotId;
+    st.snapshotId = receipt?.snapshot_id || null;
     st.allFindings = [...(f.gate1_findings || []), ...(f.gate2_findings || [])];
-    st.memHitRate = run.mapping_memory_hit_rate ?? st.memHitRate;
-    st.llmCalls = run.llm_calls ?? st.llmCalls;
+
+    const runStatus = String(run.status || "").toUpperCase();
+    if (runStatus === "AWAITING_MAPPING_CONFIRMATION") {
+      const headers =
+        Array.isArray(run.unseen_headers) && run.unseen_headers.length > 0
+          ? run.unseen_headers
+          : st.unseen.length > 0
+          ? st.unseen
+          : await extractUnseenHeadersFromSSE(run.run_id);
+      st.unseen = headers;
+      renderMappingPanel(st.unseen, true);
+    } else {
+      st.unseen = [];
+      renderMappingPanel([], false);
+    }
+
+    if (run.supplier_id && $("#explain-supplier") && document.activeElement !== $("#explain-supplier")) {
+      $("#explain-supplier").value = run.supplier_id;
+    }
 
     persistRunId(run.run_id);
-    updateHeaderTelemetry();
     syncStepperFromRun(run);
-    $("#run-summary").textContent = `${run.status} · ${run.verdict || "PENDING"}`;
+    $("#run-summary").textContent = `${humanStatus(run.status)} · ${humanVerdict(run.verdict)}`;
 
     const cov = f.aces_pies_coverage || {};
     const g2 = cov.gate2_only_findings || [];
@@ -1181,9 +1393,15 @@
     const g2Callout = $("#gate2-callout");
     if (g2Callout) {
       g2Callout.className = g2.length ? "callout is-block" : "callout is-ok";
-      g2Callout.textContent = g2.length
-        ? `Gate-2-Only Findings (${g2.length}): ${g2.map((x) => `${x.check_id}: ${x.message}`).join(" | ")}`
-        : "No Gate-2-only fitment blocks.";
+      if (g2.length) {
+        g2Callout.innerHTML =
+          `<strong>Gate 2 Fitment &amp; Spec Alerts (${g2.length})</strong>` +
+          `<ul class="callout-list">${g2
+            .map((x) => `<li><code>${esc(x.check_id)}</code>: ${esc(x.message)}</li>`)
+            .join("")}</ul>`;
+      } else {
+        g2Callout.textContent = "No Gate-2-only fitment blocks.";
+      }
     }
 
     $("#spc-badges").innerHTML = (f.spc_anomaly_badges || []).length
@@ -1262,8 +1480,18 @@
       st.sse.close();
       st.sse = null;
     }
+    st.unseen = [];
+    st.snapshotId = null;
+    st.lastSeq = 0;
+    $("#mapping-panel")?.classList.add("hidden");
+    setStatus("#publish-status", "");
+    setFieldError("#pub-approved-by", "#pub-operator-err", "");
+    setFieldError("#pub-reason", "#pub-reason-err", "");
     try {
       await refreshRun(runId);
+      if (String(st.runData?.status || "").toUpperCase() === "RUNNING") {
+        connectSSE(runId);
+      }
       if (navigateTo) setTab(navigateTo);
     } catch (e) {
       showGlobalAlert(`Could not load run ${runId}: ${e.message}`);
@@ -1524,8 +1752,10 @@
                         .replace(/_/g, " ")
                         .replace(/\b\w/g, (ch) => ch.toUpperCase());
                     return (
-                      `<div class="goodhart-row" title="${esc(g.details || "")}">` +
-                      `<span class="goodhart-rule"><code>${esc(g.id)}</code> · ${esc(humanRule)}</span>` +
+                      `<div class="goodhart-row">` +
+                      `<div class="goodhart-copy"><span class="goodhart-rule"><code>${esc(g.id)}</code> · ${esc(
+                        humanRule
+                      )}</span>${g.details ? `<span class="goodhart-desc">${esc(g.details)}</span>` : ""}</div>` +
                       `<span class="${g.status === "PASS" ? "badge-pass" : "badge-violation"}">${esc(g.status)}</span>` +
                       `</div>`
                     );
@@ -1582,8 +1812,8 @@
                   `<td data-label="Supplier">${esc(friendlySupplier(r.supplier_id))}</td>` +
                   `<td data-label="Input File">${esc(r.input_filename || "—")}</td>` +
                   `<td data-label="Started" class="num-cell">${esc(formatShortTime(r.started_at))}</td>` +
-                  `<td data-label="Status">${esc(r.status)}</td>` +
-                  `<td data-label="Verdict"><span class="${vCls}">${esc(r.verdict || "PENDING")}</span></td>` +
+                  `<td data-label="Status">${esc(humanStatus(r.status))}</td>` +
+                  `<td data-label="Verdict"><span class="${vCls}">${esc(humanVerdict(r.verdict))}</span></td>` +
                   `<td data-label="Action"><button type="button" class="btn-ghost-sm" data-open-run="${esc(r.run_id)}">Inspect</button></td></tr>`
                 );
               })
@@ -1645,15 +1875,18 @@
         const recentEl = $("#ops-watch-recent");
         if (recentEl) {
           const evs = Array.isArray(ops.recent_watch_events) ? ops.recent_watch_events.slice(0, 5) : [];
+          const hasSweep = Boolean(ops.last_watch_sweep_at && ops.last_watch_sweep_at !== "Never");
           recentEl.innerHTML = evs.length
             ? `<table class="data-table"><thead><tr><th>Connector</th><th>File</th><th>Case</th><th>Status</th><th>Verdict</th></tr></thead><tbody>${evs
                 .map(
                   (ev) =>
                     `<tr><td><code>${esc(ev.connector_id)}</code></td><td>${esc(ev.filename)}</td><td>${esc(
                       ev.triage_case || "—"
-                    )}</td><td>${esc(ev.status)}</td><td>${esc(ev.verdict || "PENDING")}</td></tr>`
+                    )}</td><td>${esc(humanStatus(ev.status))}</td><td>${esc(humanVerdict(ev.verdict))}</td></tr>`
                 )
                 .join("")}</tbody></table>`
+            : hasSweep
+            ? `<span class="m8-muted">Last sweep (${esc(formatShortTime(ops.last_watch_sweep_at))}) completed with 0 new files.</span>`
             : '<span class="m8-muted">No autonomous inbox sweeps recorded yet.</span>';
         }
       }
@@ -1703,8 +1936,8 @@
             `<tr><td data-label="Supplier"><strong>${esc(friendlySupplier(r.supplier_id))}</strong></td>` +
             `<td data-label="Input File"><code>${esc(r.input_filename || r.run_id)}</code></td>` +
             `<td data-label="Started" class="num-cell">${esc(formatShortTime(r.started_at))}</td>` +
-            `<td data-label="Status">${esc(r.status || "—")}</td>` +
-            `<td data-label="Verdict"><span class="${vCls}">${esc(r.verdict || "PENDING")}</span></td>` +
+            `<td data-label="Status">${esc(humanStatus(r.status || "—"))}</td>` +
+            `<td data-label="Verdict"><span class="${vCls}">${esc(humanVerdict(r.verdict))}</span></td>` +
             `<td data-label="Action"><button type="button" class="btn-ghost-sm" data-open-run="${esc(r.run_id)}">Resume</button></td></tr>`
           );
         })
@@ -1992,9 +2225,17 @@
   $("#btn-pub-go-inspector")?.addEventListener("click", () => setTab("inspector"));
   $("#btn-pub-review-inspector")?.addEventListener("click", () => setTab("inspector"));
   $("#btn-pub-copy-email")?.addEventListener("click", async () => {
+    const btn = $("#btn-pub-copy-email");
     await copyOneEmail();
     const copyText = $("#copy-status")?.textContent || "Copied!";
     setStatus("#publish-status", copyText);
+    if (btn) {
+      const orig = "Copy One-Email Diagnostic";
+      btn.textContent = copyText;
+      setTimeout(() => {
+        if (btn.textContent === copyText) btn.textContent = orig;
+      }, 2500);
+    }
   });
   $("#btn-hero-to-publish")?.addEventListener("click", () => setTab("publish"));
   $("#btn-hero-to-hold")?.addEventListener("click", () => setTab("publish"));
@@ -2038,31 +2279,57 @@
     selectRun(btn.dataset.openRun, { navigateTo: "inspector" });
   });
 
-  // Keyboard shortcuts legend popover & guarded global accelerators
-  function setShortcutsPopoverOpen(open, { restoreFocus = false } = {}) {
-    const pop = $("#shortcuts-popover");
-    const btn = $("#btn-shortcuts-toggle");
-    if (!pop || !btn) return;
-    pop.classList.toggle("hidden", !open);
-    btn.setAttribute("aria-expanded", open ? "true" : "false");
-    if (!open && restoreFocus) btn.focus();
+  $("#findings-table thead")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".th-sort-btn");
+    if (!btn) return;
+    const key = btn.dataset.sortKey;
+    if (!key) return;
+    if (st.findingsSort.key === key) {
+      st.findingsSort.dir = st.findingsSort.dir === "asc" ? "desc" : "asc";
+    } else {
+      st.findingsSort = { key, dir: "asc" };
+    }
+    renderFindingsTable();
+  });
+
+  // Keyboard shortcuts centered dialog & guarded global accelerators
+  let shortcutsOpener = null;
+
+  function isShortcutsDialogOpen() {
+    const dlg = $("#shortcuts-dialog");
+    return Boolean(dlg && dlg.open);
   }
 
-  function isShortcutsPopoverOpen() {
-    const pop = $("#shortcuts-popover");
-    return Boolean(pop && !pop.classList.contains("hidden"));
+  function setShortcutsDialogOpen(open, { restoreFocus = true } = {}) {
+    const dlg = $("#shortcuts-dialog");
+    if (!dlg) return;
+    if (open) {
+      if (dlg.open) return;
+      shortcutsOpener = document.activeElement;
+      if (typeof dlg.showModal === "function") dlg.showModal();
+      else dlg.setAttribute("open", "");
+      $("#btn-shortcuts-close")?.focus();
+    } else {
+      if (dlg.open) dlg.close();
+      else dlg.removeAttribute("open");
+      if (restoreFocus && shortcutsOpener && typeof shortcutsOpener.focus === "function") {
+        shortcutsOpener.focus();
+      }
+      shortcutsOpener = null;
+    }
   }
 
   $("#btn-shortcuts-toggle")?.addEventListener("click", () => {
-    setShortcutsPopoverOpen(!isShortcutsPopoverOpen());
+    setShortcutsDialogOpen(!isShortcutsDialogOpen());
   });
   $("#btn-shortcuts-close")?.addEventListener("click", () => {
-    setShortcutsPopoverOpen(false, { restoreFocus: true });
+    setShortcutsDialogOpen(false, { restoreFocus: true });
   });
-  document.addEventListener("click", (e) => {
-    if (isShortcutsPopoverOpen() && !e.target.closest(".shortcuts-anchor")) {
-      setShortcutsPopoverOpen(false);
+  $("#shortcuts-dialog")?.addEventListener("close", () => {
+    if (shortcutsOpener && typeof shortcutsOpener.focus === "function") {
+      shortcutsOpener.focus();
     }
+    shortcutsOpener = null;
   });
 
   function isEditableFocus(target) {
@@ -2087,11 +2354,6 @@
         }
         return;
       }
-      if (isShortcutsPopoverOpen()) {
-        e.preventDefault();
-        setShortcutsPopoverOpen(false, { restoreFocus: true });
-        return;
-      }
       if (getActiveTabName() === "inspector" && hasActiveFindingsFilters()) {
         e.preventDefault();
         resetFindingsFilters();
@@ -2099,7 +2361,14 @@
       return;
     }
 
-    if (openDialog || isEditableFocus(e.target)) return;
+    if (openDialog) {
+      if (e.key === "?" && openDialog.id === "shortcuts-dialog") {
+        e.preventDefault();
+        setShortcutsDialogOpen(false, { restoreFocus: true });
+      }
+      return;
+    }
+    if (isEditableFocus(e.target)) return;
 
     if (e.key === "1" || e.key === "2" || e.key === "3" || e.key === "4") {
       e.preventDefault();
@@ -2131,7 +2400,7 @@
 
     if (e.key === "?") {
       e.preventDefault();
-      setShortcutsPopoverOpen(!isShortcutsPopoverOpen());
+      setShortcutsDialogOpen(true);
     }
   });
 

@@ -5,9 +5,9 @@ from __future__ import annotations
 import os
 import re
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import BinaryIO, Mapping
+from typing import Any, BinaryIO, Mapping
 
 from onboard.store import CHUNK_SIZE, DEFAULT_MAX_UPLOAD_MB, BlobRecord, UploadSizeLimitError, store_blob_stream
 
@@ -27,6 +27,15 @@ class UploadParseResult:
     blob: BlobRecord
     filename: str
     supplier_id: str
+
+
+@dataclass(frozen=True)
+class MultipartFormResult:
+    """Parsed multipart/form-data fields plus optional streamed file blob."""
+
+    fields: dict[str, str] = field(default_factory=dict)
+    blob: BlobRecord | None = None
+    filename: str | None = None
 
 
 def resolve_max_upload_bytes(override: int | None = None) -> int:
@@ -258,6 +267,141 @@ def parse_and_store_upload(
             blob=blob,
             filename=Path(uploaded_filename).name,
             supplier_id=supplier_id,
+        )
+    finally:
+        if file_tmp is not None:
+            file_tmp.close()
+
+
+def parse_multipart_form(
+    rfile: BinaryIO,
+    headers: Mapping[str, str],
+    data_dir: Path | str,
+    *,
+    max_bytes: int | None = None,
+) -> MultipartFormResult:
+    """Parse multipart/form-data fields and optional uploaded file into Tier 1 blob storage."""
+    cap = resolve_max_upload_bytes(max_bytes)
+    raw_cl = headers.get("Content-Length") or headers.get("content-length")
+    content_length: int | None = None
+    if raw_cl is not None and str(raw_cl).strip():
+        try:
+            content_length = int(str(raw_cl).strip())
+        except ValueError as exc:
+            raise MultipartParseError("Invalid Content-Length header.") from exc
+        if content_length < 0:
+            raise MultipartParseError("Negative Content-Length header.")
+
+    bounded = _BoundedStream(rfile, content_length, cap)
+    content_type = headers.get("Content-Type") or headers.get("content-type") or ""
+    boundary = _extract_boundary(content_type)
+    if not boundary:
+        raise MultipartParseError("Missing multipart boundary in Content-Type.")
+
+    delim = b"--" + boundary
+    end_delim = delim + b"--"
+
+    fields: dict[str, str] = {}
+    uploaded_filename: str | None = None
+    file_tmp: tempfile.SpooledTemporaryFile[bytes] | None = None
+
+    try:
+        buf = b""
+        while True:
+            idx = buf.find(delim)
+            if idx != -1:
+                buf = buf[idx + len(delim) :]
+                break
+            chunk = bounded.read(CHUNK_SIZE)
+            if not chunk:
+                raise MultipartParseError("Malformed multipart payload: missing opening boundary.")
+            buf += chunk
+
+        while True:
+            while len(buf) < 4:
+                chunk = bounded.read(CHUNK_SIZE)
+                if not chunk:
+                    break
+                buf += chunk
+
+            if buf.startswith(b"--"):
+                break
+            if buf.startswith(b"\r\n"):
+                buf = buf[2:]
+            elif buf.startswith(b"\n"):
+                buf = buf[1:]
+
+            while b"\r\n\r\n" not in buf:
+                chunk = bounded.read(CHUNK_SIZE)
+                if not chunk:
+                    raise MultipartParseError("Malformed multipart part headers.")
+                buf += chunk
+
+            hdr_end = buf.index(b"\r\n\r\n")
+            hdr_bytes = buf[:hdr_end]
+            buf = buf[hdr_end + 4 :]
+            field_name, part_filename = _parse_part_headers(hdr_bytes)
+
+            is_file_part = field_name == "file" or part_filename is not None
+            if is_file_part:
+                if part_filename:
+                    uploaded_filename = part_filename
+                if file_tmp is None:
+                    file_tmp = tempfile.SpooledTemporaryFile(max_size=1024 * 1024)
+                part_target: BinaryIO = file_tmp
+            else:
+                small_buf = bytearray()
+
+            marker = b"\r\n" + delim
+            keep_tail = len(marker) + 2
+            while True:
+                pos = buf.find(marker)
+                if pos != -1:
+                    body_slice = buf[:pos]
+                    if is_file_part:
+                        part_target.write(body_slice)
+                    else:
+                        small_buf.extend(body_slice)
+                    buf = buf[pos + 2 + len(delim) :]
+                    break
+
+                if len(buf) > keep_tail:
+                    flush_len = len(buf) - keep_tail
+                    if is_file_part:
+                        part_target.write(buf[:flush_len])
+                    else:
+                        small_buf.extend(buf[:flush_len])
+                    buf = buf[flush_len:]
+
+                chunk = bounded.read(CHUNK_SIZE)
+                if not chunk:
+                    pos_end = buf.find(end_delim)
+                    if pos_end != -1:
+                        tail_slice = buf[:pos_end]
+                        if tail_slice.endswith(b"\r\n"):
+                            tail_slice = tail_slice[:-2]
+                        if is_file_part:
+                            part_target.write(tail_slice)
+                        else:
+                            small_buf.extend(tail_slice)
+                        buf = b"--"
+                        break
+                    raise MultipartParseError("Unexpected EOF in multipart body.")
+                buf += chunk
+
+            if not is_file_part and field_name:
+                fields[field_name] = bytes(small_buf).decode("utf-8", errors="replace").strip()
+
+        blob: BlobRecord | None = None
+        if file_tmp is not None:
+            file_tmp.seek(0)
+            blob = store_blob_stream(file_tmp, data_dir, max_bytes=cap)
+            if not uploaded_filename:
+                uploaded_filename = fields.get("filename") or "upload.bin"
+        return MultipartFormResult(
+            fields=fields,
+            blob=blob,
+            filename=Path(uploaded_filename).name if uploaded_filename else None,
         )
     finally:
         if file_tmp is not None:

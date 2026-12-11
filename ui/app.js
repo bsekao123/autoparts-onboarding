@@ -12,7 +12,23 @@
     memHitRate: null,
     llmCalls: null,
     activeBottleneckId: null,
+    connectorDefaults: {
+      conn_class_a_nexpart: false,
+      conn_class_b_erp: false,
+      conn_class_c_rest_api: false,
+      conn_class_d_legacy_flat: false,
+      conn_class_e_spreadsheet: true,
+    },
   };
+
+  function syncQuarantineToggleDefault() {
+    const chk = document.getElementById("chk-quarantine-rows");
+    const preset = $("#preset-select")?.value || "";
+    const connectorId = preset.split("|")[1] || "";
+    if (chk && connectorId in st.connectorDefaults) {
+      chk.checked = Boolean(st.connectorDefaults[connectorId]);
+    }
+  }
 
   const esc = (s) =>
     String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -87,6 +103,15 @@
       $("#health-pill").textContent = `API Offline (${e.message})`;
       $("#health-pill").className = "pill pill-err";
     }
+    try {
+      const cRes = await api("/api/connectors");
+      (cRes.connectors || []).forEach((c) => {
+        if (c.connector_id && c.auto_remediation) {
+          st.connectorDefaults[c.connector_id] = Boolean(c.auto_remediation.quarantine_invalid_rows);
+        }
+      });
+      syncQuarantineToggleDefault();
+    } catch (_) {}
     loadOps().catch(() => {});
   }
 
@@ -163,17 +188,20 @@
       li.className = "";
     });
     try {
+      const fd = new FormData();
+      fd.append("supplier_id", supplier_id);
+      fd.append("connector_id", connector_id);
+      fd.append("blob_sha256", st.upload.blob_sha256);
+      fd.append("filename", st.upload.filename);
+      if (selected_sheet) fd.append("selected_sheet", selected_sheet);
+      fd.append("actor", ($("#map-approved-by")?.value || "operator").trim() || "operator");
+      fd.append(
+        "quarantine_invalid_rows",
+        document.getElementById("chk-quarantine-rows").checked ? "true" : "false"
+      );
       const res = await api("/api/runs", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          supplier_id,
-          connector_id,
-          blob_sha256: st.upload.blob_sha256,
-          filename: st.upload.filename,
-          selected_sheet,
-          actor: ($("#map-approved-by")?.value || "operator").trim() || "operator",
-        }),
+        body: fd,
       });
       st.runId = res.run_id;
       st.unseen = res.unseen_headers || [];
@@ -307,6 +335,34 @@
     if (mail) {
       st.oneEmailLoaded = true;
       $("#one-email-box").textContent = `Subject: ${mail.subject}\n\n${mail.body_text}`;
+    }
+
+    const autoMappedCount = Array.isArray(run.auto_mapped_fields)
+      ? run.auto_mapped_fields.length
+      : Number(run.auto_mapped_count || 0);
+    const remLog = Array.isArray(run.remediation_log) ? run.remediation_log : [];
+    const normFixCount = remLog.filter((item) => String(item.rule_id || "").startsWith("norm.")).length;
+    const quarantinedCount = Number(run.quarantined_count || 0);
+    const summaryEl = document.getElementById("m7-remediation-summary");
+    const badgesEl = document.getElementById("m7-remediation-badges");
+    const dlBtn = document.getElementById("btn-download-quarantine");
+    if (badgesEl) {
+      badgesEl.textContent =
+        `Auto-Mapped >=90%: ${autoMappedCount} · Normalised Auto-Fixes: ${normFixCount} · Quarantined Rows: ${quarantinedCount}`;
+    }
+    if (summaryEl) {
+      const showSummary = autoMappedCount > 0 || normFixCount > 0 || quarantinedCount > 0;
+      summaryEl.classList.toggle("hidden", !showSummary);
+    }
+    if (dlBtn) {
+      if (quarantinedCount > 0) {
+        dlBtn.href = `/api/runs/${encodeURIComponent(runId)}/quarantine.csv`;
+        dlBtn.setAttribute("download", `${runId}_rejected_rows.csv`);
+        dlBtn.classList.remove("hidden");
+      } else {
+        dlBtn.href = "#";
+        dlBtn.classList.add("hidden");
+      }
     }
   }
 
@@ -654,6 +710,7 @@
     $("#dropzone").classList.remove("drag");
     handleUpload(e.dataTransfer.files[0]);
   });
+  $("#preset-select").addEventListener("change", syncQuarantineToggleDefault);
   $("#file-input").addEventListener("change", (e) => handleUpload(e.target.files[0]));
   $("#preflight-input").addEventListener("change", (e) => runClientPreflight(e.target.files[0]));
   $("#btn-start-run").addEventListener("click", startRun);
@@ -683,6 +740,7 @@
     explainSkuLineage();
   });
 
+  syncQuarantineToggleDefault();
   loadTokensAndHealth();
   setTab(window.location.hash.slice(1) || "upload");
 })();

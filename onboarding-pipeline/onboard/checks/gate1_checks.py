@@ -9,6 +9,17 @@ from typing import Any, Mapping, Sequence
 from .spc import evaluate_spc
 
 _ALNUM_RE = re.compile(r"[^A-Z0-9]+")
+_MDY_SLASH_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})(?:[ T](\d{2}):(\d{2}):(\d{2}))?$")
+
+ROW_LEVEL_CRITICAL_CHECKS: frozenset[str] = frozenset(
+    {
+        "gate1.negative_qty",
+        "gate1.non_positive_price",
+        "gate1.missing_part_number",
+        "gate1.blank_brand",
+        "gate1.duplicate_sku",
+    }
+)
 _MOJIBAKE_MARKERS: tuple[str, ...] = (
     "\ufffd",
     "â€™",
@@ -34,7 +45,13 @@ def _parse_float(value: Any) -> float | None:
     text = str(value).strip()
     if not text:
         return None
-    cleaned = text.replace("$", "").replace(",", "").strip()
+    cleaned = (
+        text.replace("$", "")
+        .replace("€", "")
+        .replace("£", "")
+        .replace(",", "")
+        .strip()
+    )
     try:
         return float(cleaned)
     except ValueError:
@@ -73,14 +90,29 @@ def _parse_iso_datetime(value: Any) -> datetime | None:
     try:
         dt = datetime.fromisoformat(text)
     except ValueError:
-        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d"):
             try:
                 dt = datetime.strptime(text, fmt)
                 break
             except ValueError:
                 continue
         else:
-            return None
+            m_mdy = _MDY_SLASH_RE.match(text)
+            if m_mdy:
+                mo, d, y = int(m_mdy.group(1)), int(m_mdy.group(2)), int(m_mdy.group(3))
+                # Only unambiguous MM/DD/YYYY when day > 12; ambiguous dates return None
+                if 1 <= mo <= 12 and 13 <= d <= 31:
+                    hh = int(m_mdy.group(4) or 0)
+                    mm = int(m_mdy.group(5) or 0)
+                    ss = int(m_mdy.group(6) or 0)
+                    try:
+                        dt = datetime(y, mo, d, hh, mm, ss)
+                    except ValueError:
+                        return None
+                else:
+                    return None
+            else:
+                return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
@@ -232,6 +264,22 @@ def evaluate_gate1(
                     sample_value=str(qoh_raw),
                 )
             )
+        else:
+            atp_raw = row.get("atp")
+            atp_val = _parse_int(atp_raw)
+            if atp_val is not None and atp_val < 0:
+                findings.append(
+                    _make_finding(
+                        check_id="gate1.negative_qty",
+                        severity="CRITICAL",
+                        category="schema",
+                        line_number=line_no,
+                        column_name="atp",
+                        sku=sku,
+                        message=f"Negative available quantity (atp={atp_val}) at line {line_no}.",
+                        sample_value=str(atp_raw),
+                    )
+                )
 
         price_raw = row.get("unit_price")
         price_val = _parse_float(price_raw)
@@ -246,6 +294,21 @@ def evaluate_gate1(
                     sku=sku,
                     message=f"Zero, negative, or invalid unit_price ({price_raw!r}) at line {line_no}.",
                     sample_value=None if price_raw is None else str(price_raw),
+                )
+            )
+
+        part_raw = str(row.get("part_number") or "").strip()
+        if not part_raw:
+            findings.append(
+                _make_finding(
+                    check_id="gate1.missing_part_number",
+                    severity="CRITICAL",
+                    category="schema",
+                    line_number=line_no,
+                    column_name="part_number",
+                    sku=sku,
+                    message=f"Missing required part_number at line {line_no}.",
+                    sample_value="",
                 )
             )
 

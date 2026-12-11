@@ -7,7 +7,7 @@ and deterministic header mapping + mapping_memory lookup.
 
 from __future__ import annotations
 
-from onboard.normalize.canonical import normalize_rows
+from onboard.normalize.canonical import apply_deterministic_normalizations, normalize_rows
 from onboard.normalize.fuzzy_mapper import (
     benchmark_eval_set,
     propose_fuzzy_header,
@@ -41,6 +41,7 @@ __all__ = [
     "MAX_MASKED_SAMPLE_ROWS",
     "NAMED_TRANSFORMS",
     "MappingResult",
+    "apply_deterministic_normalizations",
     "apply_mapping_to_rows",
     "benchmark_eval_set",
     "coerce_int_qty",

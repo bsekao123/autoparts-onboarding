@@ -24,6 +24,7 @@ def build_one_email_diagnostic(
     verdict: str,
     gate1_result: Mapping[str, Any],
     gate2_result: Mapping[str, Any],
+    quarantine_summary: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Bundle Gate 1 defects, SPC warnings, and Gate 2 ACES/PIES fitment into one copy-ready diagnostic."""
     g1_findings = list(gate1_result.get("findings") or [])
@@ -102,7 +103,35 @@ def build_one_email_diagnostic(
     else:
         md_lines.append("- None")
 
-    return {
+    q_count = int((quarantine_summary or {}).get("quarantined_count") or 0)
+    q_url = (quarantine_summary or {}).get("quarantine_csv_url")
+    q_path = (quarantine_summary or {}).get("quarantine_csv_path")
+    q_rows = list((quarantine_summary or {}).get("rows") or [])
+    if q_count > 0:
+        dl_ref = str(q_url or q_path or "")
+        text_lines.append("")
+        text_lines.append(f"Quarantined Rows Summary ({q_count}):")
+        text_lines.append(f"- Quarantined row count: {q_count}")
+        if dl_ref:
+            text_lines.append(f"- Download path: {dl_ref}")
+        for qrow in q_rows:
+            text_lines.append(
+                f"- L{int(qrow.get('line_number') or 0)} [{qrow.get('check_id', '')}]: "
+                f"{qrow.get('reason', '')}"
+            )
+
+        md_lines.append("")
+        md_lines.append(f"### Quarantined Rows Summary ({q_count})")
+        md_lines.append(f"- **Quarantined Rows:** `{q_count}`")
+        if dl_ref:
+            md_lines.append(f"- **Download Path:** `{dl_ref}`")
+        for qrow in q_rows:
+            md_lines.append(
+                f"- L{int(qrow.get('line_number') or 0)} `{qrow.get('check_id', '')}`: "
+                f"{qrow.get('reason', '')}"
+            )
+
+    result: dict[str, Any] = {
         "run_id": run_id,
         "supplier_id": supplier_id,
         "input_sha256": input_sha256,
@@ -116,3 +145,7 @@ def build_one_email_diagnostic(
         "spc_anomalies": spc_anomalies,
         "copy_ready": True,
     }
+    if q_count > 0:
+        result["quarantined_count"] = q_count
+        result["quarantine_csv_url"] = q_url
+    return result

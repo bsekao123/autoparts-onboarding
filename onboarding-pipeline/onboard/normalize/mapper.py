@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from onboard.normalize.fuzzy_mapper import propose_fuzzy_header
 from onboard.normalize.transforms import CANONICAL_FIELDS, normalize_header, strip_bom
-from onboard.store.db import lookup_mapping_memory
+from onboard.store.db import lookup_mapping_memory, upsert_mapping_memory
 
 MAX_MASKED_SAMPLE_ROWS = 5
 
@@ -62,6 +63,7 @@ _HEADER_ALIAS_MAP: dict[str, tuple[str, float]] = {
     "availqty_net": ("atp", 0.92),
     "avail_qty": ("atp", 0.90),
     "available_qty": ("atp", 0.92),
+    "qty_available": ("atp", 0.92),
     "unit_price": ("unit_price", 0.99),
     "jobber_unit_cost": ("unit_price", 0.92),
     "net_price": ("unit_price", 0.92),
@@ -161,6 +163,8 @@ class MappingResult:
     total_headers: int
     llm_calls: int
     requires_confirmation: bool
+    auto_mapped_fields: list[dict[str, Any]] = field(default_factory=list)
+    remediation_log: list[dict[str, Any]] = field(default_factory=list)
 
 
 def mask_sample_value(value: Any) -> str:
@@ -228,8 +232,10 @@ def resolve_headers(
     *,
     confirmed_mappings: Mapping[str, str] | None = None,
     llm_enabled: bool = False,
+    auto_map_min_confidence: float = 0.90,
+    now_iso: str | None = None,
 ) -> MappingResult:
-    """Resolve feed headers via confirmed -> mapping_memory -> field_map -> unseen proposal."""
+    """Resolve feed headers via confirmed -> mapping_memory -> field_map -> bounded auto-map -> unseen."""
     del llm_enabled  # Zero-AI Floor: deterministic pipeline makes 0 LLM calls.
 
     confirmed_exact = dict(confirmed_mappings or {})
@@ -244,7 +250,7 @@ def resolve_headers(
     }
 
     resolved_map: dict[str, str] = {}
-    unseen_proposals: list[dict[str, Any]] = []
+    raw_candidates: list[dict[str, Any]] = []
     mapping_memory_hits = 0
 
     for raw_header in headers:
@@ -279,9 +285,107 @@ def resolve_headers(
             resolved_map[raw_header] = norm
             continue
 
-        # 4. Unseen header proposal with <= 5 masked sample rows
+        # 4. Unseen header proposal with <= 5 masked sample rows (best of fuzzy & alias)
         samples = collect_masked_samples(rows, raw_header, max_sample_rows=5)
-        unseen_proposals.append(propose_fuzzy_header(raw_header, samples[:5]))
+        fuzzy_prop = propose_fuzzy_header(raw_header, samples[:5])
+        alias_field, alias_conf = propose_header_heuristic(raw_header)
+        if alias_field is not None and float(alias_conf) > float(fuzzy_prop.get("confidence") or 0.0):
+            candidate = {
+                **fuzzy_prop,
+                "proposed_field": alias_field,
+                "confidence": round(float(alias_conf), 4),
+                "source": "alias_auto_proposal",
+            }
+        else:
+            candidate = dict(fuzzy_prop)
+        raw_candidates.append(candidate)
+
+    # Collision check FIRST across all unseen candidates and already-resolved canonical targets
+    already_mapped_targets = {
+        target for target in resolved_map.values() if target and target != "ignore"
+    }
+    candidate_target_counts: Counter[str] = Counter(
+        str(c["proposed_field"])
+        for c in raw_candidates
+        if c.get("proposed_field") and str(c["proposed_field"]) != "ignore"
+    )
+
+    min_conf = float(auto_map_min_confidence)
+    source_tag = f"auto_high_confidence_{min_conf:.2f}"
+    approved_by_tag = f"system:auto_confidence_{min_conf:.2f}"
+
+    unseen_proposals: list[dict[str, Any]] = []
+    auto_mapped_fields: list[dict[str, Any]] = []
+    remediation_log: list[dict[str, Any]] = []
+
+    for candidate in raw_candidates:
+        raw_header = str(candidate["raw_header"])
+        proposed_field = candidate.get("proposed_field")
+        conf = float(candidate.get("confidence") or 0.0)
+        norm = normalize_header(raw_header)
+
+        is_collision = bool(
+            proposed_field
+            and proposed_field != "ignore"
+            and (
+                candidate_target_counts[str(proposed_field)] >= 2
+                or str(proposed_field) in already_mapped_targets
+            )
+        )
+
+        # Hard Catalog-Safety Invariant: ACES/PIES fitment mappings NEVER auto-accept below 0.90
+        is_fitment_target = bool(
+            proposed_field
+            and (
+                str(proposed_field).startswith("aces_")
+                or str(proposed_field).startswith("pies_")
+            )
+        )
+        effective_min_conf = max(0.90, min_conf) if is_fitment_target else min_conf
+
+        if not is_collision and proposed_field is not None and conf >= effective_min_conf:
+            target_str = str(proposed_field)
+            resolved_map[raw_header] = target_str
+            if target_str != "ignore":
+                already_mapped_targets.add(target_str)
+            if conn is not None and norm:
+                upsert_mapping_memory(
+                    conn,
+                    supplier_id,
+                    norm,
+                    target_str,
+                    approved_by=approved_by_tag,
+                    confidence=conf,
+                    now_iso=now_iso,
+                )
+            auto_mapped_fields.append(
+                {
+                    "raw_header": raw_header,
+                    "canonical_field": target_str,
+                    "confidence": conf,
+                    "source": source_tag,
+                    "approved_by": approved_by_tag,
+                }
+            )
+            remediation_log.append(
+                {
+                    "rule_id": "map.auto_high_confidence",
+                    "stage": "map",
+                    "field": target_str,
+                    "raw_header": raw_header,
+                    "line_number": 1,
+                    "confidence": conf,
+                    "source": source_tag,
+                    "before_sample": raw_header,
+                    "after_sample": target_str,
+                }
+            )
+        else:
+            proposal_out = dict(candidate)
+            proposal_out["requires_human_confirmation"] = True
+            if is_collision:
+                proposal_out["collision"] = True
+            unseen_proposals.append(proposal_out)
 
     require_confirm = bool(mapping_config.get("require_human_confirmation_on_unseen", True))
     requires_confirmation = bool(unseen_proposals) and require_confirm
@@ -293,6 +397,8 @@ def resolve_headers(
         total_headers=len(headers),
         llm_calls=0,
         requires_confirmation=requires_confirmation,
+        auto_mapped_fields=auto_mapped_fields,
+        remediation_log=remediation_log,
     )
 
 

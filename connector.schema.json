@@ -295,6 +295,32 @@
         }
       }
     },
+    "auto_remediation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "auto_map_min_confidence": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.90
+        },
+        "deterministic_normalise": {
+          "type": "boolean",
+          "default": true
+        },
+        "quarantine_invalid_rows": {
+          "type": "boolean",
+          "default": false
+        },
+        "max_quarantine_ratio": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.10
+        }
+      }
+    },
     "sink": {
       "type": "object",
       "additionalProperties": false,

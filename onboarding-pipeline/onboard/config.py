@@ -5,11 +5,38 @@ from __future__ import annotations
 import json
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from onboard.store.db import upsert_connector, upsert_supplier
 
 DEFAULT_CONNECTORS_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "connectors"
+
+DEFAULT_AUTO_REMEDIATION: dict[str, Any] = {
+    "auto_map_min_confidence": 0.90,
+    "deterministic_normalise": True,
+    "quarantine_invalid_rows": False,
+    "max_quarantine_ratio": 0.10,
+}
+
+
+def get_auto_remediation_policy(connector_config: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return merged M7 bounded auto-remediation policy with deterministic defaults."""
+    raw = (connector_config or {}).get("auto_remediation")
+    cfg = raw if isinstance(raw, Mapping) else {}
+    return {
+        "auto_map_min_confidence": float(
+            cfg.get("auto_map_min_confidence", DEFAULT_AUTO_REMEDIATION["auto_map_min_confidence"])
+        ),
+        "deterministic_normalise": bool(
+            cfg.get("deterministic_normalise", DEFAULT_AUTO_REMEDIATION["deterministic_normalise"])
+        ),
+        "quarantine_invalid_rows": bool(
+            cfg.get("quarantine_invalid_rows", DEFAULT_AUTO_REMEDIATION["quarantine_invalid_rows"])
+        ),
+        "max_quarantine_ratio": float(
+            cfg.get("max_quarantine_ratio", DEFAULT_AUTO_REMEDIATION["max_quarantine_ratio"])
+        ),
+    }
 
 
 class ConfigError(ValueError):
@@ -256,3 +283,29 @@ def get_connector_from_db(
         return None
     data = json.loads(str(row["config_json"]))
     return data if isinstance(data, dict) else None
+
+
+def list_connectors_from_db(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Return all seeded connectors with merged auto_remediation policies."""
+    rows = conn.execute(
+        """
+        SELECT connector_id, supplier_id, supplier_class, config_version, config_json
+        FROM connectors
+        ORDER BY connector_id ASC;
+        """
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        cfg = json.loads(str(row["config_json"])) if row["config_json"] else {}
+        if not isinstance(cfg, dict):
+            cfg = {}
+        out.append(
+            {
+                "connector_id": str(row["connector_id"]),
+                "supplier_id": str(row["supplier_id"]),
+                "supplier_class": str(row["supplier_class"]),
+                "config_version": str(row["config_version"]),
+                "auto_remediation": get_auto_remediation_policy(cfg),
+            }
+        )
+    return out

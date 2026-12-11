@@ -14,7 +14,13 @@ def _parse_float(value: Any) -> float | None:
     text = str(value).strip()
     if not text:
         return None
-    cleaned = text.replace("$", "").replace(",", "").strip()
+    cleaned = (
+        text.replace("$", "")
+        .replace("€", "")
+        .replace("£", "")
+        .replace(",", "")
+        .strip()
+    )
     try:
         return float(cleaned)
     except ValueError:

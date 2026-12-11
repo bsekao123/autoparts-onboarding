@@ -291,6 +291,7 @@ def init_store(data_dir: Path | str | None = None) -> tuple[Path, sqlite3.Connec
     (resolved / "uploads" / ".tmp").mkdir(parents=True, exist_ok=True)
     (resolved / "staging").mkdir(parents=True, exist_ok=True)
     (resolved / "published").mkdir(parents=True, exist_ok=True)
+    (resolved / "quarantine").mkdir(parents=True, exist_ok=True)
 
     conn = connect_db(resolved / "onboard.db")
     migrate_db(conn)

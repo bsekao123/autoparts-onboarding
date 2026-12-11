@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import sqlite3
@@ -10,8 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from onboard.checks import evaluate_gate1, evaluate_gate2
-from onboard.config import get_connector_from_db
+from onboard.checks import ROW_LEVEL_CRITICAL_CHECKS, evaluate_gate1, evaluate_gate2
+from onboard.config import get_auto_remediation_policy, get_connector_from_db
 from onboard.gates import (
     build_one_email_diagnostic,
     combine_verdicts,
@@ -19,6 +20,7 @@ from onboard.gates import (
 )
 from onboard.intake import SheetSelectionRequiredError, parse_feed_file
 from onboard.normalize import (
+    apply_deterministic_normalizations,
     apply_mapping_to_rows,
     normalize_header,
     normalize_rows,
@@ -197,6 +199,244 @@ def _load_previous_run_stats(
     }
 
 
+def _write_quarantine_csv(
+    data_dir: Path | str,
+    run_id: str,
+    parsed_headers: list[str],
+    rejected_rows: list[Mapping[str, Any]],
+    row_critical_map: Mapping[int, list[tuple[str, str]]],
+) -> Path:
+    """Write quarantined invalid rows with original columns plus quarantine audit columns."""
+    q_dir = Path(data_dir) / "quarantine"
+    q_dir.mkdir(parents=True, exist_ok=True)
+    q_path = q_dir / f"{run_id}_rejected_rows.csv"
+
+    orig_cols = [str(h) for h in parsed_headers if str(h)]
+    if not orig_cols and rejected_rows:
+        raw_vals = rejected_rows[0].get("_raw_values")
+        if isinstance(raw_vals, Mapping):
+            orig_cols = [str(k) for k in raw_vals.keys()]
+    extra_cols = ["quarantine_line", "quarantine_check_id", "quarantine_reason"]
+    fieldnames = orig_cols + [c for c in extra_cols if c not in orig_cols]
+
+    ordered_rejected = sorted(
+        rejected_rows,
+        key=lambda r: int(r.get("_line_number") or 0),
+    )
+    with open(q_path, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames, lineterminator="\n")
+        writer.writeheader()
+        for row in ordered_rejected:
+            line_no = int(row.get("_line_number") or 0)
+            raw_vals = row.get("_raw_values") if isinstance(row.get("_raw_values"), Mapping) else {}
+            reasons = row_critical_map.get(line_no, [])
+            check_ids_str = ";".join(dict.fromkeys(cid for cid, _ in reasons))
+            reason_str = " | ".join(msg for _, msg in reasons)
+            out_row: dict[str, Any] = {}
+            for col in orig_cols:
+                if col in raw_vals:
+                    out_row[col] = raw_vals[col]
+                else:
+                    out_row[col] = row.get(col, "")
+            out_row["quarantine_line"] = line_no
+            out_row["quarantine_check_id"] = check_ids_str
+            out_row["quarantine_reason"] = reason_str
+            writer.writerow(out_row)
+
+    return q_path
+
+
+def _apply_quarantine_policy(
+    data_dir: Path | str,
+    run_id: str,
+    mapped_rows: list[dict[str, Any]],
+    parsed_headers: list[str],
+    gate1_res: dict[str, Any],
+    auto_rem: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, Any] | None, list[dict[str, Any]]]:
+    """Isolate row-level Gate 1 critical defects if quarantine policy and cap allow."""
+    if not bool(auto_rem.get("quarantine_invalid_rows", False)):
+        return list(mapped_rows), gate1_res, None, []
+
+    total_rows = len(mapped_rows)
+    if total_rows == 0:
+        return list(mapped_rows), gate1_res, None, []
+
+    findings = list(gate1_res.get("findings") or [])
+    feed_level_criticals: list[dict[str, Any]] = []
+    row_critical_map: dict[int, list[tuple[str, str]]] = {}
+
+    for f in findings:
+        if str(f.get("severity") or "").upper() != "CRITICAL":
+            continue
+        cid = str(f.get("check_id") or "")
+        msg = str(f.get("message") or "")
+        if cid not in ROW_LEVEL_CRITICAL_CHECKS:
+            feed_level_criticals.append(f)
+            continue
+        if cid == "gate1.blank_brand":
+            details = f.get("details") or {}
+            lines = details.get("affected_lines") or [int(f.get("line_number") or 0)]
+            for ln in lines:
+                row_critical_map.setdefault(int(ln), []).append((cid, msg))
+        else:
+            ln = int(f.get("line_number") or 0)
+            row_critical_map.setdefault(ln, []).append((cid, msg))
+
+    # Fail-closed on feed-level structural blocks or if nothing to quarantine
+    if feed_level_criticals or not row_critical_map:
+        return list(mapped_rows), gate1_res, None, []
+
+    bad_lines = set(row_critical_map.keys())
+    rejected_rows = [r for r in mapped_rows if int(r.get("_line_number") or 0) in bad_lines]
+    valid_rows = [r for r in mapped_rows if int(r.get("_line_number") or 0) not in bad_lines]
+
+    quarantined_count = len(rejected_rows)
+    valid_count = len(valid_rows)
+    max_ratio = float(auto_rem.get("max_quarantine_ratio", 0.10))
+    ratio = quarantined_count / float(total_rows)
+
+    # Fail-closed with BLOCK if ratio exceeds cap or no valid rows remain
+    if valid_count < 1 or quarantined_count == 0 or ratio > max_ratio:
+        return list(mapped_rows), gate1_res, None, []
+
+    q_path = _write_quarantine_csv(
+        data_dir,
+        run_id,
+        parsed_headers,
+        rejected_rows,
+        row_critical_map,
+    )
+    q_url = f"/api/runs/{run_id}/quarantine.csv"
+
+    updated_findings: list[dict[str, Any]] = []
+    for f in findings:
+        f_copy = dict(f)
+        if (
+            str(f_copy.get("severity") or "").upper() == "CRITICAL"
+            and str(f_copy.get("check_id") or "") in ROW_LEVEL_CRITICAL_CHECKS
+        ):
+            details = dict(f_copy.get("details") or {})
+            details["quarantined"] = True
+            f_copy["details"] = details
+            f_copy["severity"] = "WARNING"
+        updated_findings.append(f_copy)
+
+    crit_count = sum(1 for f in updated_findings if str(f.get("severity") or "").upper() == "CRITICAL")
+    warn_count = sum(1 for f in updated_findings if str(f.get("severity") or "").upper() == "WARNING")
+    new_verdict = "BLOCK" if crit_count > 0 else "WARN"
+
+    updated_gate1 = dict(gate1_res)
+    updated_gate1["findings"] = updated_findings
+    updated_gate1["critical_count"] = crit_count
+    updated_gate1["warning_count"] = warn_count
+    updated_gate1["verdict"] = new_verdict
+
+    q_rows_meta: list[dict[str, Any]] = []
+    q_remediation_log: list[dict[str, Any]] = []
+    for row in sorted(rejected_rows, key=lambda r: int(r.get("_line_number") or 0)):
+        line_no = int(row.get("_line_number") or 0)
+        reasons = row_critical_map.get(line_no, [])
+        check_ids_str = ";".join(dict.fromkeys(cid for cid, _ in reasons))
+        reason_str = " | ".join(msg for _, msg in reasons)
+        part_str = str(row.get("part_number") or "").strip()
+        brand_str = str(row.get("brand") or "").strip()
+        sku_label = f"{brand_str}:{part_str}" if (brand_str and part_str) else (part_str or f"L{line_no}")
+        q_rows_meta.append(
+            {
+                "line_number": line_no,
+                "sku": sku_label,
+                "check_id": check_ids_str,
+                "reason": reason_str,
+            }
+        )
+        q_remediation_log.append(
+            {
+                "rule_id": "quarantine.invalid_row",
+                "stage": "gate1",
+                "field": check_ids_str,
+                "line_number": line_no,
+                "before_sample": sku_label[:80],
+                "after_sample": f"quarantined:{q_path.name}",
+            }
+        )
+
+    quarantine_summary = {
+        "quarantined_count": quarantined_count,
+        "valid_row_count": valid_count,
+        "total_row_count": total_rows,
+        "quarantine_ratio": round(ratio, 4),
+        "quarantine_csv_path": str(q_path),
+        "quarantine_csv_url": q_url,
+        "rows": q_rows_meta,
+    }
+    return valid_rows, updated_gate1, quarantine_summary, q_remediation_log
+
+
+def _extract_m7_metadata_from_events(
+    events: list[dict[str, Any]],
+    run_id: str,
+    data_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """Reconstruct M7 remediation_log, auto_mapped_fields, and quarantine summary from stage events."""
+    remediation_log: list[dict[str, Any]] = []
+    auto_mapped_fields: list[dict[str, Any]] = []
+    seen_auto_headers: set[str] = set()
+    quarantined_count = 0
+    quarantine_csv_url: str | None = None
+    quarantine_csv_path: str | None = None
+    quarantine_summary: dict[str, Any] | None = None
+
+    for ev in events:
+        payload = ev.get("payload") or {}
+        if not isinstance(payload, Mapping):
+            continue
+        stage = str(ev.get("stage") or "")
+        if stage == "map":
+            for entry in payload.get("auto_mapped_fields") or []:
+                if isinstance(entry, Mapping):
+                    hdr = str(entry.get("raw_header") or "")
+                    if hdr and hdr not in seen_auto_headers:
+                        seen_auto_headers.add(hdr)
+                        auto_mapped_fields.append(dict(entry))
+            for entry in payload.get("remediation_log") or []:
+                if isinstance(entry, Mapping):
+                    remediation_log.append(dict(entry))
+        elif stage == "gate1":
+            for entry in payload.get("remediation_log") or []:
+                if isinstance(entry, Mapping):
+                    remediation_log.append(dict(entry))
+            if int(payload.get("quarantined_count") or 0) > 0:
+                quarantined_count = int(payload["quarantined_count"])
+                quarantine_csv_url = payload.get("quarantine_csv_url") or f"/api/runs/{run_id}/quarantine.csv"
+                quarantine_csv_path = payload.get("quarantine_csv_path")
+                q_sum = payload.get("quarantine_summary")
+                if isinstance(q_sum, Mapping):
+                    quarantine_summary = dict(q_sum)
+        elif stage == "normalise":
+            for entry in payload.get("remediation_log") or []:
+                if isinstance(entry, Mapping):
+                    remediation_log.append(dict(entry))
+
+    quarantine_available = quarantined_count > 0
+    if quarantine_available and data_dir is not None:
+        q_file = Path(data_dir) / "quarantine" / f"{run_id}_rejected_rows.csv"
+        quarantine_available = q_file.is_file()
+    if not quarantine_available:
+        quarantine_csv_url = None
+
+    return {
+        "remediation_log": remediation_log,
+        "auto_mapped_count": len(auto_mapped_fields),
+        "auto_mapped_fields": auto_mapped_fields,
+        "quarantined_count": quarantined_count,
+        "quarantine_available": quarantine_available,
+        "quarantine_csv_path": quarantine_csv_path,
+        "quarantine_csv_url": quarantine_csv_url,
+        "quarantine_summary": quarantine_summary,
+    }
+
+
 def _execute_post_map_stages(
     conn: sqlite3.Connection,
     data_dir: Path | str,
@@ -213,11 +453,21 @@ def _execute_post_map_stages(
     llm_calls: int,
     mapping_memory_hits: int,
     total_headers: int,
+    auto_remediation_policy: Mapping[str, Any] | None = None,
+    auto_mapped_fields: list[dict[str, Any]] | None = None,
+    map_remediation_log: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     supplier_id = str(connector_config["supplier_id"])
     connector_id = str(connector_config["connector_id"])
     supplier_class = str(connector_config.get("supplier_class") or "E")
     config_version = str(connector_config.get("config_version") or "1.0.0")
+    auto_rem = (
+        dict(auto_remediation_policy)
+        if auto_remediation_policy is not None
+        else get_auto_remediation_policy(connector_config)
+    )
+    auto_mapped = list(auto_mapped_fields or [])
+    full_remediation_log: list[dict[str, Any]] = list(map_remediation_log or [])
 
     mapped_rows = apply_mapping_to_rows(parsed.rows, resolved_map)
     prev_stats = _load_previous_run_stats(conn, supplier_id, run_id)
@@ -231,6 +481,16 @@ def _execute_post_map_stages(
         evaluated_at=now_iso,
         previous_run_stats=prev_stats,
     )
+    active_mapped_rows, gate1_res, quarantine_summary, q_remediation_log = _apply_quarantine_policy(
+        data_dir,
+        run_id,
+        mapped_rows,
+        list(parsed.headers),
+        gate1_res,
+        auto_rem,
+    )
+    full_remediation_log.extend(q_remediation_log)
+
     record_gate_findings(
         conn,
         run_id,
@@ -238,33 +498,51 @@ def _execute_post_map_stages(
         _enrich_findings_for_storage(gate1_res["findings"]),
         now_iso=now_iso,
     )
+    gate1_payload: dict[str, Any] = {
+        "verdict": gate1_res["verdict"],
+        "critical_count": gate1_res["critical_count"],
+        "warning_count": gate1_res["warning_count"],
+        "spc_anomaly_count": gate1_res["spc_anomaly_count"],
+        "spc_anomalies": gate1_res["spc_anomalies"],
+    }
+    if quarantine_summary is not None:
+        gate1_payload["quarantined_count"] = quarantine_summary["quarantined_count"]
+        gate1_payload["quarantine_csv_path"] = quarantine_summary["quarantine_csv_path"]
+        gate1_payload["quarantine_csv_url"] = quarantine_summary["quarantine_csv_url"]
+        gate1_payload["quarantine_summary"] = quarantine_summary
+        gate1_payload["remediation_log"] = q_remediation_log
     append_stage_event(
         conn,
         run_id,
         "gate1",
         "completed",
         clock_owner="system",
-        payload={
-            "verdict": gate1_res["verdict"],
-            "critical_count": gate1_res["critical_count"],
-            "warning_count": gate1_res["warning_count"],
-            "spc_anomaly_count": gate1_res["spc_anomaly_count"],
-            "spc_anomalies": gate1_res["spc_anomalies"],
-        },
+        payload=gate1_payload,
         now_iso=now_iso,
     )
 
     # Stage 4: normalise
     append_stage_event(conn, run_id, "normalise", "started", clock_owner="system", now_iso=now_iso)
-    normalized_rows = normalize_rows(mapped_rows, connector_config)
+    norm_remediation_log: list[dict[str, Any]] = []
+    if bool(auto_rem.get("deterministic_normalise", True)):
+        active_mapped_rows, norm_remediation_log = apply_deterministic_normalizations(
+            active_mapped_rows,
+            connector_config,
+        )
+        full_remediation_log.extend(norm_remediation_log)
+
+    normalized_rows = normalize_rows(active_mapped_rows, connector_config)
     insert_staged_skus(conn, run_id, supplier_id, normalized_rows)
+    norm_payload: dict[str, Any] = {"normalized_sku_count": len(normalized_rows)}
+    if norm_remediation_log:
+        norm_payload["remediation_log"] = norm_remediation_log
     append_stage_event(
         conn,
         run_id,
         "normalise",
         "completed",
         clock_owner="system",
-        payload={"normalized_sku_count": len(normalized_rows)},
+        payload=norm_payload,
         now_iso=now_iso,
     )
 
@@ -299,6 +577,10 @@ def _execute_post_map_stages(
     # Stage 6: publish (stage batch + awaiting_input or held)
     append_stage_event(conn, run_id, "publish", "started", clock_owner="system", now_iso=now_iso)
     verdict = combine_verdicts(gate1_res["verdict"], gate2_res["verdict"])
+    quarantined_count = int((quarantine_summary or {}).get("quarantined_count") or 0)
+    if quarantined_count > 0 and verdict == "PASS":
+        verdict = "WARN"
+
     one_email = build_one_email_diagnostic(
         run_id=run_id,
         supplier_id=supplier_id,
@@ -307,6 +589,7 @@ def _execute_post_map_stages(
         verdict=verdict,
         gate1_result=gate1_res,
         gate2_result=gate2_res,
+        quarantine_summary=quarantine_summary,
     )
 
     sink = FileSink(data_dir, conn, clock=lambda: now_iso)
@@ -335,6 +618,8 @@ def _execute_post_map_stages(
                 "snapshot_id": stage_receipt.snapshot_id,
                 "ready_for_two_key_publish": True,
                 "verdict": verdict,
+                "quarantined_count": quarantined_count,
+                "auto_mapped_count": len(auto_mapped),
             },
             now_iso=now_iso,
         )
@@ -350,6 +635,8 @@ def _execute_post_map_stages(
                 "snapshot_id": stage_receipt.snapshot_id,
                 "reason": "gate_blocked",
                 "verdict": verdict,
+                "quarantined_count": quarantined_count,
+                "auto_mapped_count": len(auto_mapped),
             },
             now_iso=now_iso,
         )
@@ -414,6 +701,13 @@ def _execute_post_map_stages(
         "input_filename": input_filename,
         "input_bytes": input_bytes,
         "unseen_headers": [],
+        "auto_mapped_count": len(auto_mapped),
+        "auto_mapped_fields": auto_mapped,
+        "remediation_log": full_remediation_log,
+        "quarantined_count": quarantined_count,
+        "quarantine_available": quarantined_count > 0,
+        "quarantine_csv_path": (quarantine_summary or {}).get("quarantine_csv_path"),
+        "quarantine_csv_url": (quarantine_summary or {}).get("quarantine_csv_url"),
         "gate1": gate1_res,
         "gate2": gate2_res,
         "one_email": one_email,
@@ -436,10 +730,14 @@ def run_pipeline(
     clock: str | Callable[[], str] | None = None,
     run_id: str | None = None,
     llm_enabled: bool = False,
+    quarantine_invalid_rows: bool | None = None,
 ) -> dict[str, Any]:
     """Run the 6-stage deterministic onboarding pipeline on an input file or stored blob."""
     now_iso = _resolve_clock(clock)
     data_root = Path(data_dir)
+    auto_rem = get_auto_remediation_policy(connector_config)
+    if quarantine_invalid_rows is not None:
+        auto_rem["quarantine_invalid_rows"] = bool(quarantine_invalid_rows)
 
     if input_path is not None:
         src_path = Path(input_path)
@@ -571,6 +869,8 @@ def run_pipeline(
         connector_config.get("mapping", {}),
         confirmed_mappings=confirmed_mappings,
         llm_enabled=llm_enabled,
+        auto_map_min_confidence=auto_rem["auto_map_min_confidence"],
+        now_iso=now_iso,
     )
 
     if mapping_res.requires_confirmation:
@@ -579,19 +879,25 @@ def run_pipeline(
             detected_format=parsed.sniff.detected_format,
             sample_rows=parsed.rows,
         )
+        map_wait_payload: dict[str, Any] = {
+            "unseen_headers": mapping_res.unseen_proposals,
+            "resolved_map": mapping_res.resolved_map,
+            "total_headers": mapping_res.total_headers,
+            "mapping_memory_hits": mapping_res.mapping_memory_hits,
+            "nearest_connector_diff": nearest_diff,
+            "auto_mapped_count": len(mapping_res.auto_mapped_fields),
+            "auto_mapped_fields": mapping_res.auto_mapped_fields,
+            "remediation_log": mapping_res.remediation_log,
+        }
+        if quarantine_invalid_rows is not None:
+            map_wait_payload["quarantine_invalid_rows_override"] = bool(quarantine_invalid_rows)
         append_stage_event(
             conn,
             rid,
             "map",
             "awaiting_input",
             clock_owner="operator",
-            payload={
-                "unseen_headers": mapping_res.unseen_proposals,
-                "resolved_map": mapping_res.resolved_map,
-                "total_headers": mapping_res.total_headers,
-                "mapping_memory_hits": mapping_res.mapping_memory_hits,
-                "nearest_connector_diff": nearest_diff,
-            },
+            payload=map_wait_payload,
             now_iso=now_iso,
         )
         update_pipeline_run_verdict(
@@ -615,22 +921,32 @@ def run_pipeline(
             "input_bytes": effective_bytes,
             "unseen_headers": mapping_res.unseen_proposals,
             "resolved_map": mapping_res.resolved_map,
+            "auto_mapped_count": len(mapping_res.auto_mapped_fields),
+            "auto_mapped_fields": mapping_res.auto_mapped_fields,
+            "remediation_log": mapping_res.remediation_log,
+            "quarantined_count": 0,
+            "quarantine_available": False,
             "nearest_connector_diff": nearest_diff,
             "report_text": "",
         }
 
+    map_done_payload: dict[str, Any] = {
+        "resolved_headers": len(mapping_res.resolved_map),
+        "mapping_memory_hits": mapping_res.mapping_memory_hits,
+        "total_headers": mapping_res.total_headers,
+        "llm_calls": mapping_res.llm_calls,
+        "auto_mapped_count": len(mapping_res.auto_mapped_fields),
+        "auto_mapped_fields": mapping_res.auto_mapped_fields,
+    }
+    if mapping_res.remediation_log:
+        map_done_payload["remediation_log"] = mapping_res.remediation_log
     append_stage_event(
         conn,
         rid,
         "map",
         "completed",
         clock_owner="system",
-        payload={
-            "resolved_headers": len(mapping_res.resolved_map),
-            "mapping_memory_hits": mapping_res.mapping_memory_hits,
-            "total_headers": mapping_res.total_headers,
-            "llm_calls": mapping_res.llm_calls,
-        },
+        payload=map_done_payload,
         now_iso=now_iso,
     )
 
@@ -649,6 +965,9 @@ def run_pipeline(
         llm_calls=mapping_res.llm_calls,
         mapping_memory_hits=mapping_res.mapping_memory_hits,
         total_headers=mapping_res.total_headers,
+        auto_remediation_policy=auto_rem,
+        auto_mapped_fields=mapping_res.auto_mapped_fields,
+        map_remediation_log=mapping_res.remediation_log,
     )
 
 
@@ -709,6 +1028,17 @@ def confirm_run_mappings(
                 now_iso=now_iso,
             )
 
+    prior_events = list_stage_events(conn, run_id)
+    prior_m7 = _extract_m7_metadata_from_events(prior_events, run_id, data_dir)
+    auto_rem = get_auto_remediation_policy(connector_config)
+    for ev in prior_events:
+        if ev.get("stage") == "map" and ev.get("status") == "awaiting_input":
+            ev_payload = ev.get("payload") or {}
+            if "quarantine_invalid_rows_override" in ev_payload:
+                auto_rem["quarantine_invalid_rows"] = bool(
+                    ev_payload["quarantine_invalid_rows_override"]
+                )
+
     mapping_res = resolve_headers(
         conn,
         supplier_id,
@@ -717,7 +1047,16 @@ def confirm_run_mappings(
         connector_config.get("mapping", {}),
         confirmed_mappings=cleaned_mappings,
         llm_enabled=False,
+        auto_map_min_confidence=auto_rem["auto_map_min_confidence"],
+        now_iso=now_iso,
     )
+
+    combined_auto_mapped = list(prior_m7["auto_mapped_fields"])
+    seen_auto = {str(e.get("raw_header") or "") for e in combined_auto_mapped}
+    for entry in mapping_res.auto_mapped_fields:
+        if str(entry.get("raw_header") or "") not in seen_auto:
+            combined_auto_mapped.append(entry)
+    combined_map_rem = list(prior_m7["remediation_log"]) + list(mapping_res.remediation_log)
 
     append_stage_event(
         conn,
@@ -731,6 +1070,8 @@ def confirm_run_mappings(
             "resolved_headers": len(mapping_res.resolved_map),
             "mapping_memory_hits": mapping_res.mapping_memory_hits,
             "total_headers": mapping_res.total_headers,
+            "auto_mapped_count": len(combined_auto_mapped),
+            "auto_mapped_fields": combined_auto_mapped,
         },
         now_iso=now_iso,
     )
@@ -750,6 +1091,9 @@ def confirm_run_mappings(
         llm_calls=int(run_row["llm_calls"] or 0),
         mapping_memory_hits=mapping_res.mapping_memory_hits,
         total_headers=mapping_res.total_headers,
+        auto_remediation_policy=auto_rem,
+        auto_mapped_fields=combined_auto_mapped,
+        map_remediation_log=combined_map_rem,
     )
 
     return {
@@ -765,6 +1109,8 @@ def _snapshot_to_forensic_receipt(
     *,
     what_override: str | None = None,
     idempotent_replay: bool = False,
+    auto_mapped_fields: list[dict[str, Any]] | None = None,
+    quarantined_count: int = 0,
 ) -> dict[str, Any]:
     action = str(snap["action"])
     status = str(snap["status"])
@@ -784,6 +1130,7 @@ def _snapshot_to_forensic_receipt(
         receipt_sha = hashlib.sha256(
             json.dumps(basis, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
+    auto_list = list(auto_mapped_fields or [])
     return {
         "run_id": str(snap["run_id"]),
         "snapshot_id": str(snap["snapshot_id"]),
@@ -799,6 +1146,9 @@ def _snapshot_to_forensic_receipt(
         "receipt_sha256": str(receipt_sha),
         "parent_snapshot_id": snap["parent_snapshot_id"],
         "rollback_available": status == "PUBLISHED",
+        "auto_mapped_count": len(auto_list),
+        "auto_mapped_fields": auto_list,
+        "quarantined_count": int(quarantined_count),
         "created_at": str(snap["updated_at"] or snap["created_at"]),
     }
 
@@ -896,10 +1246,13 @@ def publish_run(
         "SELECT * FROM publish_snapshots WHERE snapshot_id = ? LIMIT 1;",
         (pub_receipt.snapshot_id,),
     ).fetchone()
+    m7_meta = _extract_m7_metadata_from_events(list_stage_events(conn, run_id), run_id, data_dir)
     return _snapshot_to_forensic_receipt(
         updated_snap,
         what_override="PUBLISH",
         idempotent_replay=pub_receipt.idempotent_replay,
+        auto_mapped_fields=m7_meta["auto_mapped_fields"],
+        quarantined_count=m7_meta["quarantined_count"],
     )
 
 
@@ -1001,7 +1354,11 @@ def rollback_snapshot(
     return rb.to_dict()
 
 
-def get_run_detail(conn: sqlite3.Connection, run_id: str) -> dict[str, Any]:
+def get_run_detail(
+    conn: sqlite3.Connection,
+    run_id: str,
+    data_dir: Path | str | None = None,
+) -> dict[str, Any]:
     """Return run summary matching GET /api/runs/{run_id}."""
     row = conn.execute(
         "SELECT * FROM pipeline_runs WHERE run_id = ? LIMIT 1;",
@@ -1012,6 +1369,7 @@ def get_run_detail(conn: sqlite3.Connection, run_id: str) -> dict[str, Any]:
     total_headers = int(row["mapping_total_headers"] or 0)
     hits = int(row["mapping_memory_hits"] or 0)
     hit_rate = round(hits / float(total_headers), 4) if total_headers > 0 else 0.0
+    m7_meta = _extract_m7_metadata_from_events(list_stage_events(conn, run_id), run_id, data_dir)
     return {
         "run_id": str(row["run_id"]),
         "supplier_id": str(row["supplier_id"]),
@@ -1028,6 +1386,12 @@ def get_run_detail(conn: sqlite3.Connection, run_id: str) -> dict[str, Any]:
         "spc_anomaly_count": int(row["spc_anomaly_count"] or 0),
         "mapping_memory_hit_rate": hit_rate,
         "llm_calls": int(row["llm_calls"] or 0),
+        "auto_mapped_count": m7_meta["auto_mapped_count"],
+        "auto_mapped_fields": m7_meta["auto_mapped_fields"],
+        "remediation_log": m7_meta["remediation_log"],
+        "quarantined_count": m7_meta["quarantined_count"],
+        "quarantine_available": m7_meta["quarantine_available"],
+        "quarantine_csv_url": m7_meta["quarantine_csv_url"],
         "started_at": str(row["started_at"]),
         "finished_at": row["finished_at"],
     }
@@ -1109,6 +1473,7 @@ def get_run_one_email_payload(
         raise RunNotFoundError(f"Run not found: {run_id!r}")
 
     findings_payload = get_run_findings_payload(conn, data_dir, run_id)
+    m7_meta = _extract_m7_metadata_from_events(list_stage_events(conn, run_id), run_id, data_dir)
     return build_one_email_diagnostic(
         run_id=run_id,
         supplier_id=str(run_row["supplier_id"]),
@@ -1123,6 +1488,7 @@ def get_run_one_email_payload(
             "findings": findings_payload["gate2_findings"],
             "aces_pies_coverage": findings_payload["aces_pies_coverage"],
         },
+        quarantine_summary=m7_meta["quarantine_summary"],
     )
 
 
@@ -1149,4 +1515,10 @@ def get_run_receipt_payload(conn: sqlite3.Connection, run_id: str) -> dict[str, 
         raise RunNotFoundError(f"No snapshot receipt found for run {run_id!r}")
 
     what_override = "HOLD" if str(run_row["status"]) == "HELD" and str(snap["action"]) == "STAGE" else None
-    return _snapshot_to_forensic_receipt(snap, what_override=what_override)
+    m7_meta = _extract_m7_metadata_from_events(list_stage_events(conn, run_id), run_id)
+    return _snapshot_to_forensic_receipt(
+        snap,
+        what_override=what_override,
+        auto_mapped_fields=m7_meta["auto_mapped_fields"],
+        quarantined_count=m7_meta["quarantined_count"],
+    )

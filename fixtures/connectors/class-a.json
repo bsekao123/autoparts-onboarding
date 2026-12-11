@@ -67,6 +67,12 @@
       "duplicate_brand_sku_policy": "block"
     }
   },
+  "auto_remediation": {
+    "auto_map_min_confidence": 0.90,
+    "deterministic_normalise": true,
+    "quarantine_invalid_rows": false,
+    "max_quarantine_ratio": 0.10
+  },
   "sink": {
     "type": "file",
     "target_ref": "published/sup_nexpart_midwest/active.json",

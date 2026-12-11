@@ -12,7 +12,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from onboard.config import get_connector_from_db, seed_default_connectors
+from onboard.config import (
+    get_connector_from_db,
+    list_connectors_from_db,
+    seed_default_connectors,
+)
 from onboard.intake import SheetSelectionRequiredError, sniff_file
 from onboard.metrics import (
     SkuLineageNotFoundError,
@@ -36,7 +40,11 @@ from onboard.pipeline import (
     rollback_snapshot,
     run_pipeline,
 )
-from onboard.server.multipart import MultipartParseError, parse_and_store_upload
+from onboard.server.multipart import (
+    MultipartParseError,
+    parse_and_store_upload,
+    parse_multipart_form,
+)
 from onboard.server.sse import build_run_sse_frames
 from onboard.store import (
     SinkError,
@@ -79,11 +87,28 @@ _RE_RUN_EVENTS = re.compile(r"^/api/runs/([^/]+)/events$")
 _RE_RUN_CONFIRM = re.compile(r"^/api/runs/([^/]+)/mappings/confirm$")
 _RE_RUN_FINDINGS = re.compile(r"^/api/runs/([^/]+)/findings$")
 _RE_RUN_ONE_EMAIL = re.compile(r"^/api/runs/([^/]+)/one-email$")
+_RE_RUN_QUARANTINE = re.compile(r"^/api/runs/([^/]+)/quarantine\.csv$")
 _RE_RUN_PUBLISH = re.compile(r"^/api/runs/([^/]+)/publish$")
 _RE_RUN_HOLD = re.compile(r"^/api/runs/([^/]+)/hold$")
 _RE_RUN_RECEIPT = re.compile(r"^/api/runs/([^/]+)/receipt$")
 _RE_SNAP_ROLLBACK = re.compile(r"^/api/snapshots/([^/]+)/rollback$")
 _RE_EXPLAIN_SKU = re.compile(r"^/api/explain/([^/]+)/([^/]+)$")
+
+
+def _parse_optional_bool(raw: Any, field_name: str) -> bool | None:
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        low = raw.strip().lower()
+        if not low:
+            return None
+        if low in ("true", "1", "yes"):
+            return True
+        if low in ("false", "0", "no"):
+            return False
+    raise PipelineValidationError(f"Field '{field_name}' must be 'true' or 'false'.")
 
 
 def _is_data_dir_isolated(data_dir: Path) -> bool:
@@ -224,6 +249,14 @@ class OnboardRequestHandler(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
 
+        if path == "/api/connectors":
+            conn = connect_db(self.server.db_path)
+            try:
+                self._send_json(HTTPStatus.OK, {"connectors": list_connectors_from_db(conn)})
+            finally:
+                conn.close()
+            return
+
         if path == "/api/ops/metrics":
             conn = connect_db(self.server.db_path)
             try:
@@ -325,6 +358,45 @@ class OnboardRequestHandler(BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        m_quarantine = _RE_RUN_QUARANTINE.match(path)
+        if m_quarantine:
+            run_id = m_quarantine.group(1)
+            conn = connect_db(self.server.db_path)
+            try:
+                get_run_detail(conn, run_id, data_dir=self.server.data_dir)
+            except RunNotFoundError as exc:
+                self._send_error_json(HTTPStatus.NOT_FOUND, "RUN_NOT_FOUND", str(exc))
+                return
+            finally:
+                conn.close()
+
+            q_root = (self.server.data_dir / "quarantine").resolve()
+            q_file = (q_root / f"{run_id}_rejected_rows.csv").resolve()
+            try:
+                q_file.relative_to(q_root)
+            except ValueError:
+                self._send_error_json(HTTPStatus.FORBIDDEN, "FORBIDDEN", "Invalid run_id.")
+                return
+            if not q_file.is_file():
+                self._send_error_json(
+                    HTTPStatus.NOT_FOUND,
+                    "QUARANTINE_NOT_FOUND",
+                    f"No quarantined rows CSV exists for run: {run_id}",
+                )
+                return
+            csv_bytes = q_file.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header(
+                "Content-Disposition",
+                f'attachment; filename="{run_id}_rejected_rows.csv"',
+            )
+            self.send_header("Content-Length", str(len(csv_bytes)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(csv_bytes)
+            return
+
         m_receipt = _RE_RUN_RECEIPT.match(path)
         if m_receipt:
             run_id = m_receipt.group(1)
@@ -343,7 +415,7 @@ class OnboardRequestHandler(BaseHTTPRequestHandler):
             run_id = m_run.group(1)
             conn = connect_db(self.server.db_path)
             try:
-                payload = get_run_detail(conn, run_id)
+                payload = get_run_detail(conn, run_id, data_dir=self.server.data_dir)
                 self._send_json(HTTPStatus.OK, payload)
             except RunNotFoundError as exc:
                 self._send_error_json(HTTPStatus.NOT_FOUND, "RUN_NOT_FOUND", str(exc))
@@ -453,9 +525,44 @@ class OnboardRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/runs":
+            ctype = (self.headers.get("Content-Type") or "").lower()
             try:
-                body = self._read_json_body()
-            except PipelineValidationError as exc:
+                if "multipart/form-data" in ctype:
+                    mp = parse_multipart_form(
+                        self.rfile,
+                        self.headers,
+                        self.server.data_dir,
+                    )
+                    body: dict[str, Any] = dict(mp.fields)
+                    if mp.blob is not None:
+                        body.setdefault("blob_sha256", mp.blob.sha256)
+                        if mp.filename:
+                            body.setdefault("filename", mp.filename)
+                    if isinstance(body.get("confirmed_mappings"), str) and body["confirmed_mappings"]:
+                        try:
+                            body["confirmed_mappings"] = json.loads(body["confirmed_mappings"])
+                        except json.JSONDecodeError as exc:
+                            raise PipelineValidationError(
+                                f"Invalid confirmed_mappings JSON: {exc}"
+                            ) from exc
+                elif "application/x-www-form-urlencoded" in ctype:
+                    raw_cl = int(self.headers.get("Content-Length") or "0")
+                    raw_qs = self.rfile.read(raw_cl).decode("utf-8", errors="replace")
+                    body = {k: vals[0] for k, vals in parse_qs(raw_qs).items() if vals}
+                else:
+                    body = self._read_json_body()
+                quarantine_override = _parse_optional_bool(
+                    body.get("quarantine_invalid_rows"),
+                    "quarantine_invalid_rows",
+                )
+            except UploadSizeLimitError as exc:
+                self._send_error_json(
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    "PAYLOAD_TOO_LARGE",
+                    str(exc),
+                )
+                return
+            except (PipelineValidationError, MultipartParseError, ValueError) as exc:
                 self._send_error_json(HTTPStatus.BAD_REQUEST, "INVALID_REQUEST", str(exc))
                 return
 
@@ -472,7 +579,7 @@ class OnboardRequestHandler(BaseHTTPRequestHandler):
             connector_id = str(body["connector_id"]).strip()
             blob_sha256 = str(body["blob_sha256"]).strip().lower()
             filename = str(body["filename"]).strip()
-            selected_sheet = body.get("selected_sheet")
+            selected_sheet = body.get("selected_sheet") or None
             confirmed_mappings = body.get("confirmed_mappings")
             actor = str(body.get("actor") or "operator").strip() or "operator"
 
@@ -519,6 +626,7 @@ class OnboardRequestHandler(BaseHTTPRequestHandler):
                     selected_sheet=selected_sheet,
                     confirmed_mappings=confirmed_mappings,
                     actor=actor,
+                    quarantine_invalid_rows=quarantine_override,
                 )
             except SheetSelectionRequiredError as exc:
                 self._send_error_json(
@@ -545,6 +653,9 @@ class OnboardRequestHandler(BaseHTTPRequestHandler):
                     "events_url": f"/api/runs/{res['run_id']}/events",
                     "unseen_headers": res.get("unseen_headers", []),
                     "verdict": res.get("verdict"),
+                    "auto_mapped_count": int(res.get("auto_mapped_count") or 0),
+                    "quarantined_count": int(res.get("quarantined_count") or 0),
+                    "quarantine_available": bool(res.get("quarantine_available")),
                 },
             )
             return

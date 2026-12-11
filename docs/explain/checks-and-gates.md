@@ -43,7 +43,14 @@ Every validation check in `onboarding-pipeline/onboard/checks/` exists to protec
 - **Plain Language:** `unit_price` is missing, non-numeric, `0.00`, or negative (`<= 0`).
 - **Analogy:** *Putting a "$0.00" or "-$15.00" sticker on a brake rotor on the showroom floor.*
 - **Commercial Impact:** Listing $0 or negative-price parts causes immediate financial loss or checkout failures.
-- **Remediation:** Populate valid positive unit prices (`> 0`) for every reported line before re-submitting.
+- **Remediation:** Populate valid positive unit prices (`> 0`) for every reported line before re-submitting (or isolate <=10% defective rows via `quarantine_invalid_rows`).
+
+### `gate1.missing_part_number`
+- **Severity:** `CRITICAL` (`BLOCK`)
+- **Plain Language:** The required `part_number` field is blank or missing on one or more rows.
+- **Analogy:** *A blank shipping invoice with a price and a manufacturer name, but no part number to pull off the warehouse rack.*
+- **Commercial Impact:** Without a part number, a row cannot form a canonical `Brand + Part-Number` SKU key or link to ACES/PIES catalog records.
+- **Remediation:** Populate a non-empty `part_number` for every reported line (or isolate <=10% defective rows into `rejected_rows.csv` when `quarantine_invalid_rows` is enabled).
 
 ### `gate1.blank_brand`
 - **Severity:** `CRITICAL` if blank percentage `> max_blank_brand_pct` (default `5.0%`), otherwise `WARNING`

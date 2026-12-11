@@ -4,42 +4,82 @@
   const VALID_TABS = ["upload", "inspector", "publish", "ops"];
   const SESSION_RUN_KEY = "autoparts_active_run_id";
   const SESSION_OPERATOR_KEY = "autoparts_operator_name";
+  const TERMINAL_NO_PUBLISH = new Set(["PUBLISHED", "ROLLED_BACK", "FAILED"]);
 
-  const CANONICAL_FIELD_OPTIONS = [
-    ["part_number", "part_number — Part Number / SKU"],
-    ["brand", "brand — Brand / Manufacturer"],
-    ["qoh", "qoh — Quantity On Hand (QOH)"],
-    ["atp", "atp — Available To Promise (ATP)"],
-    ["unit_price", "unit_price — Unit Price"],
-    ["core_charge", "core_charge — Core Charge"],
-    ["list_price", "list_price — List / MSRP Price"],
-    ["currency", "currency — Currency Code"],
-    ["description", "description — Product Description"],
-    ["gtin", "gtin — GTIN / UPC Barcode"],
-    ["aces_year", "aces_year — ACES Vehicle Year"],
-    ["aces_make", "aces_make — ACES Vehicle Make"],
-    ["aces_model", "aces_model — ACES Vehicle Model"],
-    ["aces_submodel", "aces_submodel — ACES Vehicle Submodel"],
-    ["aces_engine", "aces_engine — ACES Vehicle Engine"],
-    ["aces_fitment_id", "aces_fitment_id — ACES Fitment ID"],
-    ["pies_category", "pies_category — PIES Product Category"],
-    ["weight_lbs", "weight_lbs — Shipping Weight (lbs)"],
-    ["supersession_part", "supersession_part — Supersession Part Number"],
-    ["interchange_part", "interchange_part — Interchange Part Number"],
-    ["feed_timestamp", "feed_timestamp — Feed Updated Timestamp"],
-    ["warehouse_code", "warehouse_code — Warehouse / Location Code"],
-    ["ignore", "ignore — Ignore / Unmapped Column"],
+  const STAGE_META = [
+    ["intake", "1. Intake"],
+    ["map", "2. Map"],
+    ["gate1", "3. Gate 1"],
+    ["normalise", "4. Normalise"],
+    ["gate2", "5. Gate 2"],
+    ["publish", "6. Publish"],
+  ];
+
+  const SUPPLIER_NAMES = {
+    sup_nexpart_midwest: "Midwest Nexpart",
+    sup_apex_erp_national: "Apex National ERP",
+    sup_velocity_custom_api: "Velocity Custom API",
+    sup_heritage_flatfile: "Heritage Flat File",
+    sup_independent_garage_xlsx: "Garage Spreadsheet",
+  };
+
+  const CANONICAL_FIELD_GROUPS = [
+    {
+      label: "Part Identity",
+      fields: [
+        ["part_number", "part_number — Part Number / SKU"],
+        ["brand", "brand — Brand / Manufacturer"],
+        ["description", "description — Product Description"],
+        ["gtin", "gtin — GTIN / UPC Barcode"],
+        ["supersession_part", "supersession_part — Supersession Part Number"],
+        ["interchange_part", "interchange_part — Interchange Part Number"],
+      ],
+    },
+    {
+      label: "Pricing & Inventory",
+      fields: [
+        ["unit_price", "unit_price — Unit Price"],
+        ["core_charge", "core_charge — Core Charge"],
+        ["list_price", "list_price — List / MSRP Price"],
+        ["currency", "currency — Currency Code"],
+        ["qoh", "qoh — Quantity On Hand (QOH)"],
+        ["atp", "atp — Available To Promise (ATP)"],
+      ],
+    },
+    {
+      label: "ACES Fitment & PIES",
+      fields: [
+        ["aces_year", "aces_year — ACES Vehicle Year"],
+        ["aces_make", "aces_make — ACES Vehicle Make"],
+        ["aces_model", "aces_model — ACES Vehicle Model"],
+        ["aces_submodel", "aces_submodel — ACES Vehicle Submodel"],
+        ["aces_engine", "aces_engine — ACES Vehicle Engine"],
+        ["aces_fitment_id", "aces_fitment_id — ACES Fitment ID"],
+        ["pies_category", "pies_category — PIES Product Category"],
+        ["weight_lbs", "weight_lbs — Shipping Weight (lbs)"],
+      ],
+    },
+    {
+      label: "Feed Metadata & Ignore",
+      fields: [
+        ["feed_timestamp", "feed_timestamp — Feed Updated Timestamp"],
+        ["warehouse_code", "warehouse_code — Warehouse / Location Code"],
+        ["ignore", "ignore — Ignore / Unmapped Column"],
+      ],
+    },
   ];
 
   const GOODHART_LABELS = {
     forbid_generic_fitment_padding: "No Generic Fitment Padding",
     forbid_critical_gate_waivers: "No Critical Gate Waivers",
     forbid_hiding_freshness_unverifiable: "Freshness Warnings Visible",
+    forbid_raw_feed_llm_leakage: "No Raw Feed LLM Leakage",
     enforce_row_sample_cap: "500-Row Sample Cap Enforced",
   };
 
   const st = {
     upload: null,
+    preflightFile: null,
     runId: null,
     runData: null,
     findingsData: null,
@@ -52,6 +92,7 @@
     knownRuns: [],
     oneEmailLoaded: false,
     copyTimer: null,
+    lineageContext: null,
     memHitRate: null,
     llmCalls: null,
     activeBottleneckId: null,
@@ -68,6 +109,90 @@
   const esc = (s) =>
     String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
+  function friendlySupplier(id) {
+    return SUPPLIER_NAMES[id] || id || "Unknown Supplier";
+  }
+
+  function formatShortTime(iso) {
+    if (!iso || iso === "Never") return "Never";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    return d.toLocaleString("en-US", {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+      timeZone: "UTC",
+    }) + " UTC";
+  }
+
+  function formatSpcNumber(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return String(val ?? "—");
+    return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, "");
+  }
+
+  function stageIconSvg(state) {
+    if (state === "completed") {
+      return '<svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></svg>';
+    }
+    if (state === "failed") {
+      return '<svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></svg>';
+    }
+    if (state === "warning" || state === "awaiting_input") {
+      return '<svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 3L14 13H2L8 3Z"/><path d="M8 6.8V9.5M8 11.2V11.6"/></svg>';
+    }
+    if (state === "held") {
+      return '<svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 4V12M10 4V12"/></svg>';
+    }
+    if (state === "started") {
+      return '<svg class="stage-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="8" r="4"/></svg>';
+    }
+    return '<svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg>';
+  }
+
+  const STATE_SR_LABEL = {
+    "": "Pending",
+    started: "In progress",
+    completed: "Completed",
+    warning: "Completed with warnings",
+    awaiting_input: "Awaiting action",
+    failed: "Failed",
+    held: "Held",
+  };
+
+  function setStagePillState(stageKey, state = "", isCurrent = false) {
+    const li = document.querySelector(`#sse-stage-list li[data-stage="${stageKey}"]`);
+    if (!li) return;
+    const label = (STAGE_META.find(([k]) => k === stageKey) || [stageKey, stageKey])[1];
+    li.className = state;
+    if (isCurrent) li.setAttribute("aria-current", "step");
+    else li.removeAttribute("aria-current");
+    const sr = STATE_SR_LABEL[state] || state || "Pending";
+    li.innerHTML = `${stageIconSvg(state)}<span>${esc(label)}</span><span class="sr-only"> (${esc(sr)})</span>`;
+  }
+
+  function resetAllStagePills() {
+    STAGE_META.forEach(([k]) => setStagePillState(k, "", false));
+    const mob = $("#mobile-stage-summary");
+    if (mob) {
+      mob.className = "mobile-stage-summary";
+      mob.textContent = "No active run";
+    }
+  }
+
+  function showGlobalAlert(msg) {
+    const box = $("#global-alert");
+    if (!box) return;
+    $("#global-alert-text").textContent = msg;
+    box.classList.remove("hidden");
+  }
+
+  function clearGlobalAlert() {
+    $("#global-alert")?.classList.add("hidden");
+  }
+
   async function api(url, opts = {}) {
     const res = await fetch(url, opts);
     const data = await res.json().catch(() => ({}));
@@ -80,6 +205,16 @@
     if (!el) return;
     el.textContent = msg;
     el.classList.toggle("is-error", isError);
+  }
+
+  function setFieldError(inputSel, errSel, msg) {
+    const inp = $(inputSel);
+    const err = $(errSel);
+    if (err) err.textContent = msg || "";
+    if (inp) {
+      if (msg) inp.setAttribute("aria-invalid", "true");
+      else inp.removeAttribute("aria-invalid");
+    }
   }
 
   async function withBusy(btn, busyLabel, fn) {
@@ -110,26 +245,29 @@
     });
   }
 
-  function restoreSessionOperator() {
+  function getSessionOperator() {
     try {
       const saved = sessionStorage.getItem(SESSION_OPERATOR_KEY);
-      if (saved && saved.toLowerCase() !== "system") {
-        rememberOperator(saved);
-      }
+      if (saved && saved.toLowerCase() !== "system") return saved;
     } catch (_) {}
+    return "";
   }
 
-  function validateOperator(inputSelector, statusSelector) {
+  function restoreSessionOperator() {
+    const saved = getSessionOperator();
+    if (saved) rememberOperator(saved);
+  }
+
+  function validateOperator(inputSelector, statusSelector, fieldErrSelector = null) {
     const val = ($(inputSelector)?.value || "").trim();
     if (!val || val.toLowerCase() === "system") {
-      setStatus(
-        statusSelector,
-        'Enter your operator name or handle (non-empty, non-"system") to record sign-off.',
-        true
-      );
+      const msg = 'Enter your name or handle (cannot be blank or "system").';
+      if (fieldErrSelector) setFieldError(inputSelector, fieldErrSelector, msg);
+      else setStatus(statusSelector, msg, true);
       $(inputSelector)?.focus();
       return null;
     }
+    if (fieldErrSelector) setFieldError(inputSelector, fieldErrSelector, "");
     rememberOperator(val);
     return val;
   }
@@ -162,10 +300,10 @@
     const btl = st.activeBottleneckId || "—";
     const el = $("#header-telemetry");
     if (!el) return;
-    el.textContent = `Mapping Memory: ${mem} · AI Calls: ${llm} · Bottleneck: ${btl}`;
-    if (st.activeBottleneckDesc) {
-      el.title = `Active Cohort Bottleneck (${btl}): ${st.activeBottleneckDesc}`;
-    }
+    el.textContent = `Mem: ${mem} · AI: ${llm} · Btl: ${btl}`;
+    const desc = st.activeBottleneckDesc ? ` (${st.activeBottleneckDesc})` : "";
+    el.title = `Mapping Memory Hit Rate: ${mem} · AI Calls: ${llm} · Top Bottleneck: ${btl}${desc}. Click to view Bottlenecks.`;
+    el.setAttribute("aria-label", `Mapping memory ${mem}, AI calls ${llm}, active bottleneck ${btl}${desc}. Open Ops Telemetry.`);
   }
 
   function setTab(name, { updateHash = true } = {}) {
@@ -190,6 +328,7 @@
     if (!dlg || typeof dlg.showModal !== "function") {
       return Promise.resolve(window.confirm(`${title}\n\n${description}`));
     }
+    const opener = document.activeElement;
     $("#confirm-dialog-title").textContent = title;
     const badgeEl = $("#confirm-dialog-badge");
     badgeEl.textContent = badge || "CONFIRM";
@@ -212,6 +351,7 @@
         btnCancel.removeEventListener("click", onCancel);
         dlg.removeEventListener("cancel", onCancel);
         if (dlg.open) dlg.close();
+        if (opener && typeof opener.focus === "function") opener.focus();
         resolve(accepted);
       };
       const onConfirm = () => finish(true);
@@ -232,8 +372,10 @@
       byId.set(st.runId, {
         run_id: st.runId,
         supplier_id: st.runData?.supplier_id || "",
+        input_filename: st.runData?.input_filename || "",
         status: st.runData?.status || "ACTIVE",
         verdict: st.runData?.verdict || "PENDING",
+        started_at: st.runData?.started_at || "",
       });
     }
     st.knownRuns.forEach((r) => {
@@ -241,11 +383,41 @@
     });
     const options = [`<option value="">Select a run (${byId.size} available)</option>`];
     byId.forEach((r) => {
-      const label = `${r.run_id.slice(0, 26)} · ${r.verdict || r.status || "PENDING"}`;
-      options.push(`<option value="${esc(r.run_id)}">${esc(label)}</option>`);
+      const sup = friendlySupplier(r.supplier_id);
+      const statusTag = r.status === "ROLLED_BACK" ? "ROLLED BACK" : r.verdict || r.status || "PENDING";
+      const timeTag = r.started_at ? ` · ${formatShortTime(r.started_at).replace(" UTC", "")}` : "";
+      const label = `${sup} · ${statusTag}${timeTag}`;
+      options.push(`<option value="${esc(r.run_id)}" title="${esc(r.run_id)}">${esc(label)}</option>`);
     });
     sel.innerHTML = options.join("");
     sel.value = st.runId || "";
+  }
+
+  function clearCopyStatus() {
+    if (st.copyTimer) {
+      clearTimeout(st.copyTimer);
+      st.copyTimer = null;
+    }
+    if ($("#copy-status")) $("#copy-status").textContent = "";
+  }
+
+  function setProgressMeter(meterSel, pctSel, pct, hasValue) {
+    const meter = $(meterSel);
+    const label = $(pctSel);
+    if (!meter) return;
+    meter.classList.remove("progress-pass", "progress-warn", "progress-block");
+    if (!hasValue) {
+      meter.value = 0;
+      if (label) label.textContent = "—";
+      return;
+    }
+    const num = Number(pct ?? 0);
+    const clamped = Number.isFinite(num) ? Math.max(0, Math.min(100, num)) : 0;
+    meter.value = clamped;
+    if (clamped >= 90) meter.classList.add("progress-pass");
+    else if (clamped >= 70) meter.classList.add("progress-warn");
+    else meter.classList.add("progress-block");
+    if (label) label.textContent = `${pct ?? 0}%`;
   }
 
   function resetActiveRunContext() {
@@ -263,21 +435,19 @@
     st.allFindings = [];
     st.oneEmailLoaded = false;
     persistRunId(null);
+    clearCopyStatus();
 
-    document.querySelectorAll("#sse-stage-list li").forEach((li) => {
-      li.className = "";
-    });
+    resetAllStagePills();
     $("#run-summary").textContent = "No active run";
     $("#mapping-panel")?.classList.add("hidden");
     $("#inspector-verdict-hero")?.classList.add("hidden");
     $("#publish-summary-card")?.classList.add("hidden");
+    $("#publish-warnings-box")?.classList.add("hidden");
     $("#inspector-empty-state")?.classList.remove("hidden");
     $("#publish-empty-state")?.classList.remove("hidden");
 
-    $("#aces-meter").value = 0;
-    $("#aces-pct").textContent = "—";
-    $("#pies-meter").value = 0;
-    $("#pies-pct").textContent = "—";
+    setProgressMeter("#aces-meter", "#aces-pct", 0, false);
+    setProgressMeter("#pies-meter", "#pies-pct", 0, false);
     const g2c = $("#gate2-callout");
     if (g2c) {
       g2c.className = "callout";
@@ -285,11 +455,13 @@
     }
     $("#spc-badges").innerHTML = `<span class="muted">Run Gate 1 &amp; Gate 2 to evaluate statistical anomalies.</span>`;
     $("#one-email-box").textContent = "Run Gate 1 & Gate 2 to generate diagnostic...";
-    $("#copy-status").textContent = "";
     $("#m7-remediation-summary")?.classList.add("hidden");
     $("#receipt-summary")?.classList.add("hidden");
+    $("#receipt-empty-note")?.classList.remove("hidden");
     $("#receipt-box").textContent = "No receipt loaded yet.";
     setStatus("#publish-status", "");
+    setFieldError("#pub-approved-by", "#pub-operator-err", "");
+    setFieldError("#pub-reason", "#pub-reason-err", "");
     renderFindingsTable();
     populateRunSwitcher();
     syncRunActionStates();
@@ -298,14 +470,15 @@
   function syncRunActionStates() {
     const hasRun = Boolean(st.runId);
     const verdict = st.runData?.verdict || null;
-    const status = st.runData?.status || null;
+    const status = String(st.runData?.status || "").toUpperCase();
     const isBlocked = verdict === "BLOCK";
-    const isPublished = status === "PUBLISHED";
-    const canPublish = hasRun && !isBlocked && !isPublished && status !== "AWAITING_MAPPING_CONFIRMATION";
+    const isTerminal = TERMINAL_NO_PUBLISH.has(status);
+    const canPublish = hasRun && !isBlocked && !isTerminal && status !== "AWAITING_MAPPING_CONFIRMATION";
+    const canHold = hasRun && !isTerminal;
 
     if ($("#btn-copy-email")) $("#btn-copy-email").disabled = !hasRun;
     if ($("#btn-publish")) $("#btn-publish").disabled = !canPublish;
-    if ($("#btn-hold")) $("#btn-hold").disabled = !hasRun;
+    if ($("#btn-hold")) $("#btn-hold").disabled = !canHold;
     if ($("#btn-download-receipt")) $("#btn-download-receipt").disabled = !hasRun;
     if ($("#btn-rollback")) {
       const rollbackOk = Boolean(st.snapshotId && st.receiptData?.rollback_available);
@@ -363,6 +536,7 @@
     $("#staged-file-bar")?.classList.add("hidden");
     $("#sheet-picker")?.classList.add("hidden");
     if ($("#btn-start-run")) $("#btn-start-run").disabled = true;
+    $("#start-run-hint")?.classList.remove("hidden");
     setStatus("#upload-status", "");
   }
 
@@ -372,6 +546,7 @@
       setStatus("#upload-status", `Rejected: ${file.size.toLocaleString()} bytes exceeds the 50 MB upload cap.`, true);
       return;
     }
+    clearGlobalAlert();
     if (st.runId) {
       resetActiveRunContext();
     }
@@ -396,6 +571,7 @@
         .join("");
       $("#sheet-picker").classList.toggle("hidden", !u.requires_sheet_selection);
       $("#btn-start-run").disabled = false;
+      $("#start-run-hint")?.classList.add("hidden");
     } catch (e) {
       setStatus("#upload-status", `Upload error: ${e.message}`, true);
     }
@@ -403,6 +579,7 @@
 
   function runClientPreflight(file) {
     if (!file) return;
+    st.preflightFile = file;
     const r = new FileReader();
     r.onload = () => {
       const bytes = new Uint8Array(r.result.slice(0, 4096));
@@ -429,6 +606,8 @@
           .map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`)
           .join("");
       }
+      $("#preflight-empty-note")?.classList.add("hidden");
+      $("#preflight-handoff-bar")?.classList.toggle("hidden", !withinCap);
       $("#preflight-out").textContent = JSON.stringify(
         {
           mode: "Local browser preview only — zero files uploaded",
@@ -448,6 +627,7 @@
 
   async function startRun() {
     if (!st.upload) return;
+    clearGlobalAlert();
     const btn = $("#btn-start-run");
     await withBusy(btn, "Starting Run...", async () => {
       const [supplier_id, connector_id] = $("#preset-select").value.split("|");
@@ -458,17 +638,20 @@
       st.snapshotId = null;
       st.receiptData = null;
       st.oneEmailLoaded = false;
-      document.querySelectorAll("#sse-stage-list li").forEach((li) => {
-        li.className = "";
-      });
+      resetAllStagePills();
       try {
+        const actor =
+          ($("#map-approved-by")?.value || "").trim() ||
+          ($("#pub-approved-by")?.value || "").trim() ||
+          getSessionOperator() ||
+          "operator";
         const fd = new FormData();
         fd.append("supplier_id", supplier_id);
         fd.append("connector_id", connector_id);
         fd.append("blob_sha256", st.upload.blob_sha256);
         fd.append("filename", st.upload.filename);
         if (selected_sheet) fd.append("selected_sheet", selected_sheet);
-        fd.append("actor", ($("#map-approved-by")?.value || "operator").trim() || "operator");
+        fd.append("actor", actor);
         fd.append(
           "quarantine_invalid_rows",
           document.getElementById("chk-quarantine-rows").checked ? "true" : "false"
@@ -477,7 +660,7 @@
         st.runId = res.run_id;
         persistRunId(res.run_id);
         st.unseen = res.unseen_headers || [];
-        $("#run-summary").textContent = `Run ${res.run_id} · ${res.status}`;
+        $("#run-summary").textContent = `${res.status}`;
         renderMappingPanel(st.unseen, res.status === "AWAITING_MAPPING_CONFIRMATION");
         populateRunSwitcher();
         connectSSE(res.run_id);
@@ -492,25 +675,28 @@
   function renderMappingPanel(headers, forceShow = false) {
     $("#mapping-panel").classList.toggle("hidden", !(forceShow || headers.length > 0));
     setStatus("#map-status", "");
+    const knownKeys = new Set(CANONICAL_FIELD_GROUPS.flatMap((g) => g.fields.map(([k]) => k)));
     $("#mapping-tbody").innerHTML = headers
       .map((m, i) => {
         const proposed = (m.proposed_field || "").trim();
-        const knownKeys = new Set(CANONICAL_FIELD_OPTIONS.map(([k]) => k));
-        const opts = [
-          `<option value="">Select canonical field...</option>`,
-          ...CANONICAL_FIELD_OPTIONS.map(
-            ([val, label]) =>
-              `<option value="${esc(val)}"${proposed === val ? " selected" : ""}>${esc(label)}</option>`
-          ),
-        ];
-        if (proposed && !knownKeys.has(proposed)) {
-          opts.splice(1, 0, `<option value="${esc(proposed)}" selected>${esc(proposed)} (proposed)</option>`);
-        }
+        const extraProposed =
+          proposed && !knownKeys.has(proposed)
+            ? `<option value="${esc(proposed)}" selected>${esc(proposed)} (proposed)</option>`
+            : "";
+        const groupsHtml = CANONICAL_FIELD_GROUPS.map(
+          (g) =>
+            `<optgroup label="${esc(g.label)}">${g.fields
+              .map(
+                ([val, label]) =>
+                  `<option value="${esc(val)}"${proposed === val ? " selected" : ""}>${esc(label)}</option>`
+              )
+              .join("")}</optgroup>`
+        ).join("");
         return (
           `<tr><td><code>${esc(m.raw_header)}</code></td>` +
           `<td><select data-idx="${i}" class="map-field" aria-label="Map raw header ${esc(
             m.raw_header
-          )} to canonical field">${opts.join("")}</select></td>` +
+          )} to canonical field"><option value="">Select canonical field...</option>${extraProposed}${groupsHtml}</select></td>` +
           `<td class="num-cell">${Math.round((m.confidence || 0) * 100)}%</td>` +
           `<td>${esc(m.source)}</td>` +
           `<td>${esc((m.masked_samples || []).slice(0, 5).join(", "))}</td></tr>`
@@ -523,11 +709,11 @@
     if (st.sse) st.sse.close();
     const es = (st.sse = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events`));
     const onEvt = (e) => {
+      clearGlobalAlert();
       const ev = JSON.parse(e.data);
       if (ev.seq_num <= st.lastSeq) return;
       st.lastSeq = ev.seq_num;
-      const li = document.querySelector(`#sse-stage-list li[data-stage="${ev.stage}"]`);
-      if (li) li.className = ev.status;
+      setStagePillState(ev.stage, ev.status, ev.status === "started" || ev.status === "awaiting_input");
       if (e.type === "mapping_confirmation_required") {
         st.unseen = ev.payload?.unseen_headers || st.unseen;
         renderMappingPanel(st.unseen, true);
@@ -537,6 +723,11 @@
         refreshRun(runId).catch(() => {});
       }
       if (e.type === "run_completed" || e.type === "run_failed") es.close();
+    };
+    es.onerror = () => {
+      if (es.readyState === EventSource.CLOSED) return;
+      showGlobalAlert("Live pipeline stream interrupted. Refreshing run status from the server...");
+      refreshRun(runId).catch(() => {});
     };
     [
       "stage_started",
@@ -553,10 +744,23 @@
     const approved_by = validateOperator("#map-approved-by", "#map-status");
     if (!approved_by) return;
     const mappings = {};
+    const missing = [];
     st.unseen.forEach((m, i) => {
-      const v = document.querySelector(`.map-field[data-idx="${i}"]`)?.value.trim();
-      if (v) mappings[m.raw_header] = v;
+      const sel = document.querySelector(`.map-field[data-idx="${i}"]`);
+      const v = sel?.value.trim() || "";
+      if (!v) missing.push(m.raw_header);
+      else mappings[m.raw_header] = v;
     });
+    if (missing.length > 0) {
+      setStatus(
+        "#map-status",
+        `Select a canonical field (or Ignore / Unmapped) for ${missing.length} remaining header${
+          missing.length === 1 ? "" : "s"
+        }: ${missing.slice(0, 3).join(", ")}.`,
+        true
+      );
+      return;
+    }
     await withBusy($("#btn-confirm-maps"), "Confirming...", async () => {
       try {
         await api(`/api/runs/${encodeURIComponent(st.runId)}/mappings/confirm`, {
@@ -584,7 +788,7 @@
     }
     const sev = $("#filter-severity")?.value || "ALL";
     const gate = $("#filter-gate")?.value || "ALL";
-    const q = ($("#filter-search")?.value || "").trim().toLowerCase();
+    const q = ($("#findings-search")?.value || "").trim().toLowerCase();
 
     const filtered = st.allFindings.filter((r) => {
       if (sev !== "ALL" && String(r.severity || "").toUpperCase() !== sev) return false;
@@ -614,6 +818,7 @@
     const runId = st.runData?.run_id || st.runId || "";
     tbody.innerHTML = filtered
       .map((r) => {
+        const lineText = r.line_number === 0 ? "File-level" : r.line_number ?? "—";
         const skuCell = r.sku
           ? `<button type="button" class="btn-link-sku" data-explain-sku="${esc(r.sku)}" data-supplier-id="${esc(
               supplierId
@@ -621,7 +826,7 @@
           : "—";
         const sevCls = r.severity === "CRITICAL" ? "badge-err" : "badge-warn";
         return (
-          `<tr><td>${esc(r.gate)}</td><td class="num-cell">${esc(r.line_number ?? "—")}</td><td>${skuCell}</td>` +
+          `<tr><td>${esc(r.gate)}</td><td class="num-cell">${esc(lineText)}</td><td>${skuCell}</td>` +
           `<td><code>${esc(r.check_id)}</code></td><td><span class="${sevCls}">${esc(r.severity)}</span></td>` +
           `<td>${esc(r.category)}</td><td>${esc(r.message)}</td><td class="num-cell">${esc(
             r.total_failure_count
@@ -633,7 +838,7 @@
 
   function renderVerdictHeroAndPublishSummary(run, f) {
     const verdict = run.verdict || "PENDING";
-    const status = run.status || "RUNNING";
+    const status = String(run.status || "RUNNING").toUpperCase();
     const cov = f.aces_pies_coverage || {};
     const totalCrit = Number(run.gate1_critical || 0) + Number(run.gate2_critical || 0);
     const totalWarn = Number(run.gate1_warnings || 0) + Number(run.gate2_warnings || 0);
@@ -641,10 +846,20 @@
     const piesPct = cov.pies_completeness_pct ?? 0;
     const totalSkus = cov.total_skus ?? st.receiptData?.sku_count ?? "—";
     const quarantinedCount = Number(run.quarantined_count || 0);
-    const spcCount = (f.spc_anomaly_badges || []).length;
+    const spcBadges = f.spc_anomaly_badges || [];
+    const spcCount = spcBadges.length;
+    const supLabel = friendlySupplier(run.supplier_id);
 
-    const badgeTone = verdict === "PASS" ? "is-pass" : verdict === "BLOCK" ? "is-block" : "is-warn";
-    const heroTone = verdict === "PASS" ? "verdict-pass" : verdict === "BLOCK" ? "verdict-block" : "verdict-warn";
+    const isRolledBack = status === "ROLLED_BACK";
+    const isFailed = status === "FAILED";
+    const isPublished = status === "PUBLISHED";
+    const isBlocked = verdict === "BLOCK";
+
+    const badgeText = isRolledBack ? "ROLLED BACK" : isFailed ? "FAILED" : verdict;
+    const badgeTone =
+      isFailed || isBlocked ? "is-block" : isRolledBack ? "is-warn" : verdict === "PASS" ? "is-pass" : "is-warn";
+    const heroTone =
+      isFailed || isBlocked ? "verdict-block" : isRolledBack ? "verdict-warn" : verdict === "PASS" ? "verdict-pass" : "verdict-warn";
 
     $("#inspector-empty-state")?.classList.add("hidden");
     $("#publish-empty-state")?.classList.add("hidden");
@@ -653,29 +868,37 @@
     if (hero) {
       hero.className = `verdict-hero ${heroTone}`;
       const badgeEl = $("#verdict-hero-badge");
-      badgeEl.textContent = verdict;
+      badgeEl.textContent = badgeText;
       badgeEl.className = `verdict-badge ${badgeTone}`;
-      $("#verdict-hero-title").textContent =
-        verdict === "PASS"
-          ? `Ready for Two-Key Publish (${run.supplier_id})`
-          : verdict === "BLOCK"
-          ? `Blocked from Publish — ${totalCrit} critical defect${totalCrit === 1 ? "" : "s"} found`
-          : status === "AWAITING_MAPPING_CONFIRMATION"
-          ? `Mapping Confirmation Required (${run.supplier_id})`
-          : `Review Warnings Before Publish (${run.supplier_id})`;
+      $("#verdict-hero-title").textContent = isRolledBack
+        ? `Snapshot Rolled Back (${supLabel})`
+        : isFailed
+        ? `Pipeline Run Failed (${supLabel})`
+        : isPublished
+        ? `Published Live (${supLabel})`
+        : isBlocked
+        ? `Blocked from Publish — ${totalCrit} critical defect${totalCrit === 1 ? "" : "s"} found`
+        : status === "AWAITING_MAPPING_CONFIRMATION"
+        ? `Mapping Confirmation Required (${supLabel})`
+        : verdict === "PASS"
+        ? `Ready for Two-Key Publish (${supLabel})`
+        : `Review Warnings Before Publish (${supLabel})`;
       $("#verdict-hero-meta").textContent =
-        `Run ${run.run_id} · Status: ${status} · Critical: ${totalCrit} · Warnings: ${totalWarn} · ACES Fitment: ${acesPct}%`;
-      $("#btn-hero-to-publish")?.classList.toggle("hidden", verdict === "BLOCK" || status === "AWAITING_MAPPING_CONFIRMATION");
-      $("#btn-hero-to-hold")?.classList.toggle("hidden", verdict !== "BLOCK");
+        `Status: ${status} · Critical: ${totalCrit} · Warnings: ${totalWarn} · ACES Fitment: ${acesPct}%`;
+      $("#btn-hero-to-publish")?.classList.toggle(
+        "hidden",
+        isBlocked || isRolledBack || isFailed || status === "AWAITING_MAPPING_CONFIRMATION"
+      );
+      $("#btn-hero-to-hold")?.classList.toggle("hidden", !isBlocked || isRolledBack || isFailed);
     }
 
     const pubCard = $("#publish-summary-card");
     if (pubCard) {
       pubCard.classList.remove("hidden");
       const pb = $("#pub-sum-verdict-badge");
-      pb.textContent = verdict;
+      pb.textContent = badgeText;
       pb.className = `verdict-badge ${badgeTone}`;
-      $("#pub-sum-supplier").textContent = `${run.supplier_id} (${run.connector_id})`;
+      $("#pub-sum-supplier").textContent = `${supLabel} (${run.connector_id})`;
       $("#pub-sum-run-sha").textContent = `${status} · ${(run.input_sha256 || "—").slice(0, 12)}`;
       $("#pub-sum-defects").textContent = `${totalCrit} critical / ${totalWarn} warning${totalWarn === 1 ? "" : "s"}`;
       $("#pub-sum-fitment").textContent = `ACES ${acesPct}% · PIES ${piesPct}%`;
@@ -684,20 +907,56 @@
 
       const noteEl = $("#publish-gate-note");
       if (noteEl) {
-        if (verdict === "BLOCK") {
+        if (isRolledBack) {
+          noteEl.className = "callout";
+          noteEl.textContent =
+            "This run was rolled back and is now closed. Upload a new supplier feed on Intake to publish updated catalog data.";
+        } else if (isFailed) {
+          noteEl.className = "callout is-block";
+          noteEl.textContent =
+            "This run failed during execution and cannot be published. Review the findings and start a new run from Intake.";
+        } else if (isBlocked) {
           noteEl.className = "callout is-block";
           noteEl.textContent =
             "Approve & Publish is disabled because Gate 1 or Gate 2 returned BLOCK. Copy the One-Email Supplier Diagnostic or place the run on Hold with a reason.";
-        } else if (status === "PUBLISHED") {
+        } else if (isPublished) {
           noteEl.className = "callout is-ok";
           noteEl.textContent =
             "This run is already published. You can download the Forensic Audit Receipt or trigger an emergency Snapshot Rollback below.";
         } else if (totalWarn > 0 || spcCount > 0) {
           noteEl.className = "callout";
-          noteEl.textContent = `Review ${totalWarn} warning(s) and ${spcCount} SPC alert(s) before approving live publication.`;
+          noteEl.textContent = `Review the ${totalWarn} warning${totalWarn === 1 ? "" : "s"} and ${spcCount} SPC alert${
+            spcCount === 1 ? "" : "s"
+          } listed below before approving live publication.`;
         } else {
           noteEl.className = "callout is-ok";
           noteEl.textContent = "All Gate 1 and Gate 2 checks passed. Enter your operator name to sign and publish.";
+        }
+      }
+
+      const warnBox = $("#publish-warnings-box");
+      const warnList = $("#publish-warnings-list");
+      const warnings = st.allFindings.filter((r) => String(r.severity || "").toUpperCase() === "WARNING");
+      if (warnBox && warnList) {
+        if (!isRolledBack && !isFailed && (warnings.length > 0 || spcBadges.length > 0)) {
+          const items = [
+            ...warnings.slice(0, 6).map(
+              (w) =>
+                `<li><code>${esc(w.check_id)}</code> (${esc(w.gate)}): ${esc(w.message)}${
+                  w.total_failure_count > 1 ? ` (${esc(w.total_failure_count)} rows)` : ""
+                }</li>`
+            ),
+            ...spcBadges.slice(0, 4).map(
+              (b) =>
+                `<li><strong>SPC:</strong> ${esc(b.label)} (${esc(formatSpcNumber(b.metric_value))} vs ${esc(
+                  formatSpcNumber(b.threshold)
+                )} · ${esc(b.affected_skus)} ${b.affected_skus === 1 ? "SKU" : "SKUs"})</li>`
+            ),
+          ];
+          warnList.innerHTML = items.join("");
+          warnBox.classList.remove("hidden");
+        } else {
+          warnBox.classList.add("hidden");
         }
       }
     }
@@ -721,23 +980,73 @@
   }
 
   function syncStepperFromRun(run) {
-    const stages = ["intake", "map", "gate1", "normalise", "gate2", "publish"];
     const status = String(run.status || "").toUpperCase();
-    stages.forEach((stage, idx) => {
-      const li = document.querySelector(`#sse-stage-list li[data-stage="${stage}"]`);
-      if (!li) return;
-      if (status === "AWAITING_MAPPING_CONFIRMATION") {
-        li.className = idx === 0 ? "completed" : idx === 1 ? "awaiting_input" : "";
-      } else if (status === "PUBLISHED") {
-        li.className = "completed";
-      } else if (status === "HELD" || run.verdict === "BLOCK") {
-        li.className = idx < 5 ? "completed" : "held";
-      } else if (status === "COMPLETED") {
-        li.className = idx < 5 ? "completed" : "awaiting_input";
-      } else if (status === "FAILED") {
-        li.className = idx === 0 ? "completed" : "failed";
+    const g1Crit = Number(run.gate1_critical || 0);
+    const g1Warn = Number(run.gate1_warnings || 0);
+    const g2Crit = Number(run.gate2_critical || 0);
+    const g2Warn = Number(run.gate2_warnings || 0);
+    const mob = $("#mobile-stage-summary");
+
+    if (status === "AWAITING_MAPPING_CONFIRMATION") {
+      setStagePillState("intake", "completed", false);
+      setStagePillState("map", "awaiting_input", true);
+      setStagePillState("gate1", "", false);
+      setStagePillState("normalise", "", false);
+      setStagePillState("gate2", "", false);
+      setStagePillState("publish", "", false);
+      if (mob) {
+        mob.className = "mobile-stage-summary is-warn";
+        mob.textContent = "Stage 2/6 · Mapping Required";
       }
-    });
+      return;
+    }
+
+    const g1State = g1Crit > 0 ? "failed" : g1Warn > 0 ? "warning" : "completed";
+    const g2State = g2Crit > 0 ? "failed" : g2Warn > 0 ? "warning" : "completed";
+    let pubState = "";
+    let currentStage = "publish";
+
+    if (status === "PUBLISHED") {
+      pubState = "completed";
+    } else if (status === "ROLLED_BACK") {
+      pubState = "held";
+    } else if (status === "HELD" || run.verdict === "BLOCK") {
+      pubState = "held";
+      currentStage = g1Crit > 0 ? "gate1" : g2Crit > 0 ? "gate2" : "publish";
+    } else if (status === "COMPLETED") {
+      pubState = "awaiting_input";
+    } else if (status === "FAILED") {
+      pubState = "failed";
+      currentStage = g1Crit > 0 ? "gate1" : g2Crit > 0 ? "gate2" : "publish";
+    } else {
+      pubState = "started";
+    }
+
+    setStagePillState("intake", "completed", false);
+    setStagePillState("map", "completed", false);
+    setStagePillState("gate1", g1State, currentStage === "gate1");
+    setStagePillState("normalise", status === "FAILED" && g1Crit > 0 ? "" : "completed", false);
+    setStagePillState("gate2", status === "FAILED" && g1Crit > 0 ? "" : g2State, currentStage === "gate2");
+    setStagePillState("publish", pubState, currentStage === "publish");
+
+    if (mob) {
+      if (status === "PUBLISHED") {
+        mob.className = "mobile-stage-summary is-ok";
+        mob.textContent = "Stage 6/6 · Published Live";
+      } else if (status === "ROLLED_BACK") {
+        mob.className = "mobile-stage-summary is-warn";
+        mob.textContent = "Stage 6/6 · Rolled Back";
+      } else if (run.verdict === "BLOCK" || status === "FAILED") {
+        mob.className = "mobile-stage-summary is-err";
+        mob.textContent = g1Crit > 0 ? "Gate 1 Blocked" : g2Crit > 0 ? "Gate 2 Blocked" : "Run Blocked";
+      } else if (status === "HELD") {
+        mob.className = "mobile-stage-summary is-warn";
+        mob.textContent = "Stage 6/6 · On Hold";
+      } else {
+        mob.className = "mobile-stage-summary is-ok";
+        mob.textContent = "Stage 6/6 · Ready to Publish";
+      }
+    }
   }
 
   async function refreshRun(runId) {
@@ -761,14 +1070,12 @@
     persistRunId(run.run_id);
     updateHeaderTelemetry();
     syncStepperFromRun(run);
-    $("#run-summary").textContent = `Run ${run.run_id} · ${run.status} · Verdict: ${run.verdict || "PENDING"}`;
+    $("#run-summary").textContent = `${run.status} · ${run.verdict || "PENDING"}`;
 
     const cov = f.aces_pies_coverage || {};
     const g2 = cov.gate2_only_findings || [];
-    $("#aces-meter").value = cov.aces_fitment_coverage_pct || 0;
-    $("#aces-pct").textContent = `${cov.aces_fitment_coverage_pct ?? 0}%`;
-    $("#pies-meter").value = cov.pies_completeness_pct || 0;
-    $("#pies-pct").textContent = `${cov.pies_completeness_pct ?? 0}%`;
+    setProgressMeter("#aces-meter", "#aces-pct", cov.aces_fitment_coverage_pct ?? 0, true);
+    setProgressMeter("#pies-meter", "#pies-pct", cov.pies_completeness_pct ?? 0, true);
 
     const g2Callout = $("#gate2-callout");
     if (g2Callout) {
@@ -780,12 +1087,12 @@
 
     $("#spc-badges").innerHTML = (f.spc_anomaly_badges || []).length
       ? f.spc_anomaly_badges
-          .map(
-            (b) =>
-              `<span class="badge-spc">${esc(b.label)} (${esc(b.metric_value)} vs ${esc(b.threshold)}, ${esc(
-                b.affected_skus
-              )} SKUs)</span>`
-          )
+          .map((b) => {
+            const skuWord = Number(b.affected_skus) === 1 ? "SKU" : "SKUs";
+            return `<span class="badge-spc">${esc(b.label)} (${esc(formatSpcNumber(b.metric_value))} vs ${esc(
+              formatSpcNumber(b.threshold)
+            )} · ${esc(b.affected_skus)} ${skuWord})</span>`;
+          })
           .join("")
       : `<span class="muted">No statistical anomalies detected for this run.</span>`;
 
@@ -799,13 +1106,15 @@
       st.oneEmailLoaded = false;
       $("#one-email-box").textContent = "One-Email diagnostic is not yet available for this run.";
     }
-    $("#copy-status").textContent = "";
+    clearCopyStatus();
 
     if (receipt) {
+      $("#receipt-empty-note")?.classList.add("hidden");
       renderReceiptSummary(receipt);
       $("#receipt-box").textContent = JSON.stringify(receipt, null, 2);
     } else {
       $("#receipt-summary")?.classList.add("hidden");
+      $("#receipt-empty-note")?.classList.remove("hidden");
       $("#receipt-box").textContent = "No receipt recorded yet for this run.";
     }
 
@@ -846,6 +1155,8 @@
       resetActiveRunContext();
       return;
     }
+    clearGlobalAlert();
+    clearCopyStatus();
     if (st.sse) {
       st.sse.close();
       st.sse = null;
@@ -854,7 +1165,7 @@
       await refreshRun(runId);
       if (navigateTo) setTab(navigateTo);
     } catch (e) {
-      setStatus("#publish-status", `Could not load run ${runId}: ${e.message}`, true);
+      showGlobalAlert(`Could not load run ${runId}: ${e.message}`);
       resetActiveRunContext();
     }
   }
@@ -893,11 +1204,12 @@
       copied = document.execCommand("copy");
       document.body.removeChild(ta);
     }
-    $("#copy-status").textContent = copied ? "Copied to clipboard." : "Copy manually from the box below.";
+    $("#copy-status").textContent = copied ? "Copied!" : "Copy manually from the box below.";
     if (st.copyTimer) clearTimeout(st.copyTimer);
     st.copyTimer = setTimeout(() => {
+      st.copyTimer = null;
       if ($("#copy-status")) $("#copy-status").textContent = "";
-    }, 3500);
+    }, 3000);
   }
 
   async function publishOrHold(action) {
@@ -905,15 +1217,16 @@
       setStatus("#publish-status", "No active run selected.", true);
       return;
     }
-    const approved_by = validateOperator("#pub-approved-by", "#publish-status");
+    const approved_by = validateOperator("#pub-approved-by", "#publish-status", "#pub-operator-err");
     if (!approved_by) return;
     const reason = $("#pub-reason").value.trim();
 
     if (action === "hold" && !reason) {
-      setStatus("#publish-status", "Please enter a Hold Reason before placing this run on hold.", true);
+      setFieldError("#pub-reason", "#pub-reason-err", "Enter a reason explaining why this run is being placed on hold.");
       $("#pub-reason")?.focus();
       return;
     }
+    setFieldError("#pub-reason", "#pub-reason-err", "");
 
     if (action === "publish") {
       const run = st.runData || {};
@@ -925,7 +1238,7 @@
         description:
           "You are about to promote this supplier snapshot into the live AutoParts.com catalog. Review the run summary below before confirming.",
         details: [
-          ["Supplier", `${run.supplier_id || "—"} (${run.connector_id || "—"})`],
+          ["Supplier", `${friendlySupplier(run.supplier_id)} (${run.connector_id || "—"})`],
           ["Run ID", st.runId],
           ["Gate Verdict", run.verdict || "PENDING"],
           ["Staged / Quarantined SKUs", `${cov.total_skus ?? "—"} staged / ${run.quarantined_count ?? 0} quarantined`],
@@ -958,6 +1271,7 @@
         const receipt = res.receipt || res;
         st.receiptData = receipt;
         st.snapshotId = receipt.snapshot_id || st.snapshotId;
+        $("#receipt-empty-note")?.classList.add("hidden");
         renderReceiptSummary(receipt);
         $("#receipt-box").textContent = JSON.stringify(receipt, null, 2);
         setStatus("#publish-status", `${action.toUpperCase()} recorded · snapshot ${receipt.snapshot_id || "none"}`);
@@ -982,6 +1296,7 @@
       const r = await api(`/api/runs/${encodeURIComponent(st.runId)}/receipt`);
       st.receiptData = r;
       st.snapshotId = r.snapshot_id;
+      $("#receipt-empty-note")?.classList.add("hidden");
       renderReceiptSummary(r);
       $("#receipt-box").textContent = JSON.stringify(r, null, 2);
       syncRunActionStates();
@@ -999,7 +1314,7 @@
 
   async function rollbackSnapshot() {
     if (!st.snapshotId) return;
-    const approved_by = validateOperator("#pub-approved-by", "#publish-status");
+    const approved_by = validateOperator("#pub-approved-by", "#publish-status", "#pub-operator-err");
     if (!approved_by) return;
     const reason = $("#pub-reason").value.trim() || "Operator rollback";
 
@@ -1011,7 +1326,7 @@
         "Rolling back immediately restores the previous active supplier snapshot and appends a rollback audit record.",
       details: [
         ["Target Snapshot", st.snapshotId],
-        ["Supplier", st.runData?.supplier_id || st.receiptData?.supplier_id || "—"],
+        ["Supplier", friendlySupplier(st.runData?.supplier_id || st.receiptData?.supplier_id)],
         ["Approved By", approved_by],
         ["Reason", reason],
       ],
@@ -1053,181 +1368,243 @@
     }
   }
 
-  async function loadOps() {
-    const [m, q, b, ops] = await Promise.all([
-      api("/api/ops/metrics"),
-      api("/api/ops/queue"),
-      api("/api/ops/bottlenecks"),
-      api("/api/ops").catch(() => null),
-    ]);
-    st.memHitRate = m.mapping_memory_hit_rate ?? st.memHitRate;
-    st.llmCalls = m.llm_calls_per_onboarding ?? st.llmCalls;
-    st.activeBottleneckId = b.active_bottleneck_id ?? st.activeBottleneckId;
-    const topBtl = (b.ranked_bottlenecks || []).find((x) => x.bottleneck_id === b.active_bottleneck_id);
-    st.activeBottleneckDesc = topBtl?.description || null;
-    updateHeaderTelemetry();
+  async function loadOps({ showErrors = false } = {}) {
+    const errBanner = $("#ops-error-banner");
+    try {
+      const [m, q, b, ops] = await Promise.all([
+        api("/api/ops/metrics"),
+        api("/api/ops/queue"),
+        api("/api/ops/bottlenecks"),
+        api("/api/ops").catch(() => null),
+      ]);
+      errBanner?.classList.add("hidden");
 
-    const kv = (el, entries) => {
-      if (!el) return;
-      el.innerHTML = entries
-        .map(([label, val]) => `<div><span>${esc(label)}</span><strong>${esc(val)}</strong></div>`)
-        .join("");
-    };
+      st.memHitRate = m.mapping_memory_hit_rate ?? st.memHitRate;
+      st.llmCalls = m.llm_calls_per_onboarding ?? st.llmCalls;
+      st.activeBottleneckId = b.active_bottleneck_id ?? st.activeBottleneckId;
+      const topBtl = (b.ranked_bottlenecks || []).find((x) => x.bottleneck_id === b.active_bottleneck_id);
+      st.activeBottleneckDesc = topBtl?.description || null;
+      updateHeaderTelemetry();
 
-    kv($("#ops-metrics-box"), [
-      ["Total Onboarding Runs", m.total_runs ?? 0],
-      ["Mapping Memory Hit Rate", `${((m.mapping_memory_hit_rate || 0) * 100).toFixed(1)}%`],
-      ["AI Calls per Onboarding", m.llm_calls_per_onboarding ?? 0],
-      ["First-Pass Defect Catch Rate", `${((m.first_pass_defect_catch_rate || 0) * 100).toFixed(1)}%`],
-      ["Custom Code Ratio", m.custom_code_ratio ?? 0],
-      ["ACES Fitment Coverage", `${m.aces_fitment_coverage_pct ?? 0}%`],
-      ["Published Snapshots", m.published_snapshots ?? 0],
-    ]);
+      const kv = (el, entries) => {
+        if (!el) return;
+        el.innerHTML = entries
+          .map(([label, val]) => `<div><span>${esc(label)}</span><strong>${esc(val)}</strong></div>`)
+          .join("");
+      };
 
-    const gg = m.goodhart_guards || {};
-    const ggStatus = gg.overall_status || "ENFORCED";
-    const ggBadgeCls = ggStatus === "ENFORCED" ? "badge-pass" : "badge-violation";
-    const guardsList = Array.isArray(gg.guards) ? gg.guards : [];
-    const ggBox = $("#ops-goodhart-box");
-    if (ggBox) {
-      ggBox.innerHTML =
-        `<div class="goodhart-header"><span>Goodhart Anti-Gaming Guards</span><span class="${ggBadgeCls}">${esc(
-          ggStatus
-        )}</span></div>` +
-        `<div class="goodhart-list">${
-          guardsList.length
-            ? guardsList
-                .map((g) => {
-                  const humanRule = GOODHART_LABELS[g.rule] || String(g.rule || "").replace(/_/g, " ");
-                  return (
-                    `<div class="goodhart-row" title="${esc(g.details || "")}">` +
-                    `<span class="goodhart-rule"><code>${esc(g.id)}</code> · ${esc(humanRule)}</span>` +
-                    `<span class="${g.status === "PASS" ? "badge-pass" : "badge-violation"}">${esc(g.status)}</span>` +
-                    `</div>`
-                  );
-                })
-                .join("")
-            : '<span class="muted">No guard telemetry reported.</span>'
-        }</div>`;
-    }
+      kv($("#ops-metrics-box"), [
+        ["Total Onboarding Runs", m.total_runs ?? 0],
+        ["Mapping Memory Hit Rate", `${((m.mapping_memory_hit_rate || 0) * 100).toFixed(1)}%`],
+        ["AI Calls per Onboarding", m.llm_calls_per_onboarding ?? 0],
+        ["First-Pass Defect Catch Rate", `${((m.first_pass_defect_catch_rate || 0) * 100).toFixed(1)}%`],
+        ["Custom Code Ratio", m.custom_code_ratio ?? 0],
+        ["ACES Fitment Coverage", `${m.aces_fitment_coverage_pct ?? 0}%`],
+        ["Published Snapshots", m.published_snapshots ?? 0],
+      ]);
 
-    const activeRuns = q.active_runs || [];
-    const heldRuns = q.held_runs || [];
-    const recentRuns = q.recent_runs || [];
-    const mergedKnown = [];
-    const seenIds = new Set();
-    [...activeRuns, ...heldRuns, ...recentRuns].forEach((r) => {
-      if (r?.run_id && !seenIds.has(r.run_id)) {
-        seenIds.add(r.run_id);
-        mergedKnown.push(r);
-      }
-    });
-    st.knownRuns = mergedKnown;
-    populateRunSwitcher();
-
-    const qBox = $("#ops-queue-box");
-    if (qBox) {
-      qBox.innerHTML = [
-        ["WIP Limit", q.wip_limit ?? 0],
-        ["Active Runs", q.active_count ?? activeRuns.length],
-        ["Held Runs", q.held_count ?? heldRuns.length],
-        ["WIP Utilization", `${q.wip_utilization_pct ?? 0}%`],
-        ["WIP Exceeded", q.wip_exceeded ? "Yes" : "No"],
-      ]
-        .map(([k, v]) => `<div class="kv-chip"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`)
-        .join("");
-    }
-
-    const queueRunsEl = $("#ops-queue-runs");
-    if (queueRunsEl) {
-      const combinedRuns = [...activeRuns, ...heldRuns];
-      queueRunsEl.innerHTML = combinedRuns.length
-        ? `<table class="data-table"><thead><tr><th>Run ID</th><th>Supplier</th><th>Input File</th><th>Status</th><th>Verdict</th><th>Action</th></tr></thead><tbody>${combinedRuns
-            .map((r) => {
-              const vCls = r.verdict === "PASS" ? "badge-pass" : r.verdict === "BLOCK" ? "badge-err" : "badge-warn";
-              return (
-                `<tr><td><button type="button" class="btn-link-run" data-open-run="${esc(r.run_id)}">${esc(
-                  r.run_id
-                )}</button></td>` +
-                `<td>${esc(r.supplier_id)}</td>` +
-                `<td>${esc(r.input_filename || "—")}</td>` +
-                `<td>${esc(r.status)}</td>` +
-                `<td><span class="${vCls}">${esc(r.verdict || "PENDING")}</span></td>` +
-                `<td><button type="button" class="btn-ghost-sm" data-open-run="${esc(r.run_id)}">Inspect</button></td></tr>`
-              );
-            })
-            .join("")}</tbody></table>`
-        : '<span class="muted">No active or held runs in queue.</span>';
-    }
-
-    kv($("#ops-bottlenecks-box"), [
-      ["Top Active Bottleneck", topBtl ? `${b.active_bottleneck_id} — ${topBtl.clock_owner}` : b.active_bottleneck_id || "None"],
-    ]);
-
-    const btlTableEl = $("#ops-bottlenecks-table");
-    if (btlTableEl) {
-      const ranked = b.ranked_bottlenecks || [];
-      btlTableEl.innerHTML = ranked.length
-        ? `<table class="data-table"><thead><tr><th>ID</th><th>Bottleneck</th><th>Clock</th><th>Vol</th><th>Wait (h)</th><th>Score</th></tr></thead><tbody>${ranked
-            .map(
-              (r) =>
-                `<tr><td><code>${esc(r.bottleneck_id)}</code></td><td>${esc(r.description || "—")}</td><td>${esc(
-                  r.clock_owner
-                )}</td><td class="num-cell">${esc(r.volume)}</td><td class="num-cell">${esc(
-                  r.wait_hours
-                )}</td><td class="num-cell">${esc(r.score)}</td></tr>`
-            )
-            .join("")}</tbody></table>`
-        : '<span class="muted">No cohort bottlenecks ranked.</span>';
-    }
-
-    if (ops) {
-      const qFiles = Number(ops.quarantine_files_count || 0);
-      const qBytes = Number(ops.quarantine_bytes_total || 0);
-      const qKb = (qBytes / 1024).toFixed(1);
-      const qUsageEl = $("#ops-quarantine-usage");
-      if (qUsageEl) {
-        qUsageEl.textContent = `${qFiles} ${qFiles === 1 ? "file" : "files"} / ${qKb} KB`;
-      }
-      const lastGcTs =
-        ops.last_gc_sweep_at ||
-        (typeof ops.last_gc_sweep === "string"
-          ? ops.last_gc_sweep
-          : ops.last_gc_sweep?.timestamp) ||
-        "Never";
-      const lastGcEl = $("#ops-last-gc-sweep");
-      if (lastGcEl) lastGcEl.textContent = lastGcTs;
-
-      const watchProcEl = $("#ops-watch-processed");
-      if (watchProcEl) watchProcEl.textContent = String(Number(ops.watch_processed_total || 0));
-
-      const escCount = Number(ops.watch_escalations_total || 0);
-      const watchEscEl = $("#ops-watch-escalations");
-      if (watchEscEl) {
-        watchEscEl.textContent = String(escCount);
-        watchEscEl.classList.toggle("m8-stat-alert", escCount > 0);
+      const gg = m.goodhart_guards || {};
+      const ggStatus = gg.overall_status || "ENFORCED";
+      const ggBadgeCls = ggStatus === "ENFORCED" ? "badge-pass" : "badge-violation";
+      const guardsList = Array.isArray(gg.guards) ? gg.guards : [];
+      const ggBox = $("#ops-goodhart-box");
+      if (ggBox) {
+        ggBox.innerHTML =
+          `<div class="goodhart-header"><span>Goodhart Anti-Gaming Guards</span><span class="${ggBadgeCls}">${esc(
+            ggStatus
+          )}</span></div>` +
+          `<div class="goodhart-list">${
+            guardsList.length
+              ? guardsList
+                  .map((g) => {
+                    const humanRule =
+                      GOODHART_LABELS[g.rule] ||
+                      String(g.rule || "")
+                        .replace(/_/g, " ")
+                        .replace(/\b\w/g, (ch) => ch.toUpperCase());
+                    return (
+                      `<div class="goodhart-row" title="${esc(g.details || "")}">` +
+                      `<span class="goodhart-rule"><code>${esc(g.id)}</code> · ${esc(humanRule)}</span>` +
+                      `<span class="${g.status === "PASS" ? "badge-pass" : "badge-violation"}">${esc(g.status)}</span>` +
+                      `</div>`
+                    );
+                  })
+                  .join("")
+              : '<span class="muted">No guard telemetry reported.</span>'
+          }</div>`;
       }
 
-      const lastWatchEl = $("#ops-watch-last-sweep");
-      if (lastWatchEl) {
-        lastWatchEl.textContent = `Last Watch Sweep: ${ops.last_watch_sweep_at || "Never"}`;
+      const opsQueue = ops?.queue || q || {};
+      const activeRuns = opsQueue.active_runs || q.active_runs || [];
+      const heldRuns = opsQueue.held_runs || q.held_runs || [];
+      const recentRuns = opsQueue.recent_runs || q.recent_runs || [];
+      const mergedKnown = [];
+      const seenIds = new Set();
+      [...activeRuns, ...heldRuns, ...recentRuns].forEach((r) => {
+        if (r?.run_id && !seenIds.has(r.run_id)) {
+          seenIds.add(r.run_id);
+          mergedKnown.push(r);
+        }
+      });
+      st.knownRuns = mergedKnown;
+      populateRunSwitcher();
+      renderIntakeRecentRuns(heldRuns, activeRuns, recentRuns);
+
+      const qBox = $("#ops-queue-box");
+      if (qBox) {
+        qBox.innerHTML = [
+          ["WIP Limit", q.wip_limit ?? 0],
+          ["Active Runs", q.active_count ?? activeRuns.length],
+          ["Held Runs", q.held_count ?? heldRuns.length],
+          ["WIP Utilization", `${q.wip_utilization_pct ?? 0}%`],
+          ["WIP Exceeded", q.wip_exceeded ? "Yes" : "No"],
+        ]
+          .map(([k, v]) => `<div class="kv-chip"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`)
+          .join("");
       }
 
-      const recentEl = $("#ops-watch-recent");
-      if (recentEl) {
-        const evs = Array.isArray(ops.recent_watch_events) ? ops.recent_watch_events.slice(0, 5) : [];
-        recentEl.innerHTML = evs.length
-          ? `<table class="data-table"><thead><tr><th>Connector</th><th>File</th><th>Case</th><th>Status</th><th>Verdict</th></tr></thead><tbody>${evs
+      const queueRunsEl = $("#ops-queue-runs");
+      if (queueRunsEl) {
+        const combinedRuns = [...activeRuns, ...heldRuns];
+        queueRunsEl.innerHTML = combinedRuns.length
+          ? `<table class="data-table"><thead><tr><th>Run ID</th><th>Supplier</th><th>Input File</th><th>Started</th><th>Status</th><th>Verdict</th><th>Action</th></tr></thead><tbody>${combinedRuns
+              .map((r) => {
+                const vCls = r.verdict === "PASS" ? "badge-pass" : r.verdict === "BLOCK" ? "badge-err" : "badge-warn";
+                return (
+                  `<tr><td><button type="button" class="btn-link-run" data-open-run="${esc(r.run_id)}">${esc(
+                    r.run_id
+                  )}</button></td>` +
+                  `<td>${esc(friendlySupplier(r.supplier_id))}</td>` +
+                  `<td>${esc(r.input_filename || "—")}</td>` +
+                  `<td class="num-cell">${esc(formatShortTime(r.started_at))}</td>` +
+                  `<td>${esc(r.status)}</td>` +
+                  `<td><span class="${vCls}">${esc(r.verdict || "PENDING")}</span></td>` +
+                  `<td><button type="button" class="btn-ghost-sm" data-open-run="${esc(r.run_id)}">Inspect</button></td></tr>`
+                );
+              })
+              .join("")}</tbody></table>`
+          : '<span class="muted">No active or held runs in queue.</span>';
+      }
+
+      kv($("#ops-bottlenecks-box"), [
+        ["Top Active Bottleneck", topBtl ? `${b.active_bottleneck_id} — ${topBtl.clock_owner}` : b.active_bottleneck_id || "None"],
+      ]);
+
+      const btlTableEl = $("#ops-bottlenecks-table");
+      if (btlTableEl) {
+        const ranked = b.ranked_bottlenecks || [];
+        btlTableEl.innerHTML = ranked.length
+          ? `<table class="data-table"><thead><tr><th>ID</th><th>Bottleneck</th><th>Clock</th><th>Vol</th><th>Wait (h)</th><th>Score</th></tr></thead><tbody>${ranked
               .map(
-                (ev) =>
-                  `<tr><td><code>${esc(ev.connector_id)}</code></td><td>${esc(ev.filename)}</td><td>${esc(
-                    ev.triage_case || "—"
-                  )}</td><td>${esc(ev.status)}</td><td>${esc(ev.verdict || "PENDING")}</td></tr>`
+                (r) =>
+                  `<tr><td><code>${esc(r.bottleneck_id)}</code></td><td>${esc(r.description || "—")}</td><td>${esc(
+                    r.clock_owner
+                  )}</td><td class="num-cell">${esc(r.volume)}</td><td class="num-cell">${esc(
+                    r.wait_hours
+                  )}</td><td class="num-cell">${esc(r.score)}</td></tr>`
               )
               .join("")}</tbody></table>`
-          : '<span class="m8-muted">No autonomous inbox sweeps recorded yet.</span>';
+          : '<span class="muted">No cohort bottlenecks ranked.</span>';
       }
+
+      if (ops) {
+        const qFiles = Number(ops.quarantine_files_count || 0);
+        const qBytes = Number(ops.quarantine_bytes_total || 0);
+        const qKb = (qBytes / 1024).toFixed(1);
+        const qUsageEl = $("#ops-quarantine-usage");
+        if (qUsageEl) {
+          qUsageEl.textContent = `${qFiles} ${qFiles === 1 ? "file" : "files"} / ${qKb} KB`;
+        }
+        const lastGcTs =
+          ops.last_gc_sweep_at ||
+          (typeof ops.last_gc_sweep === "string" ? ops.last_gc_sweep : ops.last_gc_sweep?.timestamp) ||
+          "Never";
+        const lastGcEl = $("#ops-last-gc-sweep");
+        if (lastGcEl) lastGcEl.textContent = formatShortTime(lastGcTs);
+
+        const watchProcEl = $("#ops-watch-processed");
+        if (watchProcEl) watchProcEl.textContent = String(Number(ops.watch_processed_total || 0));
+
+        const escCount = Number(ops.watch_escalations_total || 0);
+        const watchEscEl = $("#ops-watch-escalations");
+        if (watchEscEl) {
+          watchEscEl.textContent = String(escCount);
+          watchEscEl.classList.toggle("m8-stat-alert", escCount > 0);
+        }
+
+        const lastWatchEl = $("#ops-watch-last-sweep");
+        if (lastWatchEl) {
+          lastWatchEl.textContent = `Last Watch Sweep: ${formatShortTime(ops.last_watch_sweep_at || "Never")}`;
+        }
+
+        const recentEl = $("#ops-watch-recent");
+        if (recentEl) {
+          const evs = Array.isArray(ops.recent_watch_events) ? ops.recent_watch_events.slice(0, 5) : [];
+          recentEl.innerHTML = evs.length
+            ? `<table class="data-table"><thead><tr><th>Connector</th><th>File</th><th>Case</th><th>Status</th><th>Verdict</th></tr></thead><tbody>${evs
+                .map(
+                  (ev) =>
+                    `<tr><td><code>${esc(ev.connector_id)}</code></td><td>${esc(ev.filename)}</td><td>${esc(
+                      ev.triage_case || "—"
+                    )}</td><td>${esc(ev.status)}</td><td>${esc(ev.verdict || "PENDING")}</td></tr>`
+                )
+                .join("")}</tbody></table>`
+            : '<span class="m8-muted">No autonomous inbox sweeps recorded yet.</span>';
+        }
+      }
+    } catch (e) {
+      if (showErrors && errBanner) {
+        errBanner.textContent = `Could not refresh operations telemetry: ${e.message}`;
+        errBanner.classList.remove("hidden");
+      }
+      throw e;
     }
+  }
+
+  function renderIntakeRecentRuns(heldRuns, activeRuns, recentRuns) {
+    const card = $("#intake-recent-runs-card");
+    const listEl = $("#intake-recent-runs-list");
+    const badgeEl = $("#intake-held-count");
+    if (!card || !listEl) return;
+
+    const heldList = Array.isArray(heldRuns) ? heldRuns : [];
+    const activeList = Array.isArray(activeRuns) ? activeRuns : [];
+    const recentList = Array.isArray(recentRuns) ? recentRuns : [];
+    if (!heldList.length) {
+      card.classList.add("hidden");
+      listEl.innerHTML = "";
+      return;
+    }
+
+    const ordered = [];
+    const seen = new Set();
+    [...heldList, ...activeList, ...recentList].forEach((r) => {
+      if (r?.run_id && !seen.has(r.run_id)) {
+        seen.add(r.run_id);
+        ordered.push(r);
+      }
+    });
+    const topRows = ordered.slice(0, 6);
+    if (badgeEl) {
+      badgeEl.textContent = `${heldList.length} held · ${topRows.length} shown`;
+    }
+    listEl.innerHTML =
+      `<table class="data-table"><thead><tr><th>Supplier</th><th>Input File</th><th>Started</th><th>Status</th><th>Verdict</th><th>Action</th></tr></thead><tbody>` +
+      topRows
+        .map((r) => {
+          const vCls = r.verdict === "PASS" ? "badge-pass" : r.verdict === "BLOCK" ? "badge-err" : "badge-warn";
+          return (
+            `<tr><td><strong>${esc(friendlySupplier(r.supplier_id))}</strong></td>` +
+            `<td><code>${esc(r.input_filename || r.run_id)}</code></td>` +
+            `<td class="num-cell">${esc(formatShortTime(r.started_at))}</td>` +
+            `<td>${esc(r.status || "—")}</td>` +
+            `<td><span class="${vCls}">${esc(r.verdict || "PENDING")}</span></td>` +
+            `<td><button type="button" class="btn-ghost-sm" data-open-run="${esc(r.run_id)}">Resume</button></td></tr>`
+          );
+        })
+        .join("") +
+      `</tbody></table>`;
+    card.classList.remove("hidden");
   }
 
   async function runStagingGc() {
@@ -1244,11 +1621,11 @@
       badgeTone: keepLast === 0 ? "is-block" : "is-warn",
       description:
         keepLast === 0
-          ? "Keeping 0 runs will delete every staging artifact currently on disk and truncate the SQLite WAL."
-          : `Staging artifacts older than the ${keepLast} most recent runs will be pruned and the SQLite WAL will be truncated.`,
+          ? "Keeping 0 runs will delete every staging artifact currently on disk and checkpoint database storage."
+          : `Staging artifacts older than the ${keepLast} most recent runs will be pruned and database storage will be checkpointed.`,
       details: [
         ["Keep Last Runs", String(keepLast)],
-        ["Action", "Prune staging folders & WAL checkpoint"],
+        ["Action", "Prune staging folders & checkpoint database"],
       ],
       confirmLabel: "Run Staging Cleanup",
       confirmClass: keepLast === 0 ? "btn-danger" : "btn-primary",
@@ -1256,25 +1633,122 @@
     if (!accepted) return;
 
     await withBusy($("#btn-run-gc"), "Running Cleanup...", async () => {
-      setStatus("#ops-gc-status", `Running staging cleanup (keep_last=${keepLast})...`);
+      setStatus("#ops-gc-status", `Running staging cleanup (keeping last ${keepLast})...`);
       try {
         const res = await api("/api/ops/gc", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ keep_last: keepLast }),
         });
-        const wal = res.wal_checkpoint ? JSON.stringify(res.wal_checkpoint) : "ok";
+        const walOk = res.wal_checkpoint && res.wal_checkpoint.busy === 0 ? "OK" : "Completed";
         setStatus(
           "#ops-gc-status",
           `Cleanup complete · staging kept: ${res.kept ?? 0}, removed: ${res.removed ?? 0} · ` +
             `quarantine kept: ${res.quarantine_kept_count ?? 0}, deleted: ${res.quarantine_deleted_count ?? 0} · ` +
-            `WAL checkpoint: ${wal}`
+            `Storage checkpoint: ${walOk}`
         );
         loadOps().catch(() => {});
       } catch (e) {
         setStatus("#ops-gc-status", `Cleanup failed: ${e.message}`, true);
       }
     });
+  }
+
+  function renderLineageMarkup(data) {
+    const intake = data.intake || {};
+    const mapping = data.mapping || {};
+    const g1 = data.gate1 || {};
+    const norm = data.normalise || {};
+    const g2 = data.gate2 || {};
+    const pub = data.publish || {};
+    const snap = pub.latest_snapshot || pub.active_supplier_snapshot;
+    return `<div class="lineage-grid">
+      <div class="lineage-stage">
+        <h3>1. Intake Blob</h3>
+        <div>File: <strong>${esc(intake.input_filename || "—")}</strong></div>
+        <div>SHA-256: <code>${esc((intake.input_sha256 || "—").slice(0, 16))}...</code></div>
+        <div>Line: <strong>${esc(intake.source_line_number ?? "—")}</strong> (sheet: ${esc(
+          intake.selected_sheet || "—"
+        )})</div>
+        <pre class="code-box">${esc(intake.raw_line_excerpt || "(no excerpt)")}</pre>
+      </div>
+      <div class="lineage-stage">
+        <h3>2. Mapping</h3>
+        <div>Memory hits: <strong>${esc(mapping.mapping_memory_hits ?? 0)} / ${esc(
+          mapping.mapping_total_headers ?? 0
+        )}</strong></div>
+        <div>AI calls: <strong>${esc(mapping.llm_calls ?? 0)}</strong></div>
+        <pre class="code-box">${esc(JSON.stringify(mapping.field_map || {}, null, 2))}</pre>
+      </div>
+      <div class="lineage-stage">
+        <h3>3. Gate 1</h3>
+        <div>Verdict: <strong>${esc(g1.verdict || "—")}</strong></div>
+        <div>Critical: ${esc(g1.critical_count ?? 0)} · Warn: ${esc(g1.warning_count ?? 0)} · SPC: ${esc(
+          g1.spc_anomaly_count ?? 0
+        )}</div>
+        <div>Findings: <strong>${esc((g1.findings || []).length)}</strong></div>
+      </div>
+      <div class="lineage-stage">
+        <h3>4. Normalise</h3>
+        <div>SKU: <code>${esc(norm.sku || data.query_sku)}</code></div>
+        <div>Brand: ${esc(norm.brand_raw || "—")} &rarr; <strong>${esc(norm.brand_norm || "—")}</strong></div>
+        <div>QOH / ATP: <strong>${esc(norm.qoh ?? "—")} / ${esc(norm.atp ?? "—")}</strong></div>
+        <div>Price / Core: <strong>$${esc(norm.unit_price ?? "—")} / $${esc(norm.core_charge ?? "0")}</strong></div>
+      </div>
+      <div class="lineage-stage">
+        <h3>5. Gate 2 (ACES/PIES)</h3>
+        <div>Verdict: <strong>${esc(g2.verdict || "—")}</strong></div>
+        <div>Has Fitment: <strong>${g2.has_fitment ? "Yes" : "No"}</strong> (Run ACES: ${esc(
+          g2.run_aces_fitment_coverage_pct ?? 0
+        )}%)</div>
+        <div>ACES: <code>${esc(JSON.stringify(g2.aces_fitment || null))}</code></div>
+      </div>
+      <div class="lineage-stage">
+        <h3>6. Publish Snapshot</h3>
+        <div>Run Status: <strong>${esc(pub.run_status || "—")}</strong> (${esc(pub.run_verdict || "—")})</div>
+        <div>Snapshot: <code>${esc(snap?.snapshot_id || "none")}</code></div>
+        <div>Receipt SHA-256: <code>${esc((pub.receipt_sha256 || "—").slice(0, 16))}...</code></div>
+      </div>
+    </div>`;
+  }
+
+  async function openLineageDrawer(supplier, sku, runId) {
+    const dlg = $("#lineage-dialog");
+    if (!dlg || typeof dlg.showModal !== "function") {
+      if ($("#explain-supplier")) $("#explain-supplier").value = supplier;
+      if ($("#explain-sku")) $("#explain-sku").value = sku;
+      if ($("#explain-run-id")) $("#explain-run-id").value = runId || "";
+      setTab("ops");
+      await explainSkuLineage();
+      return;
+    }
+    const opener = document.activeElement;
+    st.lineageContext = { supplier, sku, runId, opener };
+    $("#lineage-dialog-title").textContent = `SKU Lineage · ${sku}`;
+    $("#lineage-dialog-subtitle").textContent = `${friendlySupplier(supplier)} · Run ${runId || "latest"}`;
+    setStatus("#lineage-dialog-status", `Tracing lineage for ${sku}...`);
+    $("#lineage-dialog-body").innerHTML = "";
+    dlg.showModal();
+    $("#btn-lineage-close")?.focus();
+
+    const qs = runId ? `?run_id=${encodeURIComponent(runId)}` : "";
+    const url = `/api/explain/${encodeURIComponent(supplier)}/${encodeURIComponent(sku)}${qs}`;
+    try {
+      const data = await api(url);
+      setStatus("#lineage-dialog-status", `Lineage loaded · Run ${data.run_id} · Config ${data.config_version || "—"}`);
+      $("#lineage-dialog-body").innerHTML = renderLineageMarkup(data);
+    } catch (e) {
+      setStatus("#lineage-dialog-status", `Lineage lookup failed: ${e.message}`, true);
+      $("#lineage-dialog-body").innerHTML = `<span class="muted">No lineage found for ${esc(supplier)} / ${esc(sku)}.</span>`;
+    }
+  }
+
+  function closeLineageDrawer({ restoreFocus = true } = {}) {
+    const dlg = $("#lineage-dialog");
+    if (dlg?.open) dlg.close();
+    if (restoreFocus && st.lineageContext?.opener && typeof st.lineageContext.opener.focus === "function") {
+      st.lineageContext.opener.focus();
+    }
   }
 
   async function explainSkuLineage() {
@@ -1291,65 +1765,8 @@
       setStatus("#explain-status", `Tracing lineage for ${supplier} / ${sku}...`);
       try {
         const data = await api(url);
-        setStatus(
-          "#explain-status",
-          `Lineage loaded · Run ${data.run_id} · Config ${data.config_version || "—"}`
-        );
-        const intake = data.intake || {};
-        const mapping = data.mapping || {};
-        const g1 = data.gate1 || {};
-        const norm = data.normalise || {};
-        const g2 = data.gate2 || {};
-        const pub = data.publish || {};
-        const snap = pub.latest_snapshot || pub.active_supplier_snapshot;
-        $("#explain-result").innerHTML = `<div class="lineage-grid">
-          <div class="lineage-stage">
-            <h3>1. Intake Blob</h3>
-            <div>File: <strong>${esc(intake.input_filename || "—")}</strong></div>
-            <div>SHA-256: <code>${esc(intake.input_sha256 || "—")}</code></div>
-            <div>Line: <strong>${esc(intake.source_line_number ?? "—")}</strong> (sheet: ${esc(
-              intake.selected_sheet || "—"
-            )})</div>
-            <pre class="code-box">${esc(intake.raw_line_excerpt || "(no excerpt)")}</pre>
-          </div>
-          <div class="lineage-stage">
-            <h3>2. Mapping</h3>
-            <div>Memory hits: <strong>${esc(mapping.mapping_memory_hits ?? 0)} / ${esc(
-              mapping.mapping_total_headers ?? 0
-            )}</strong></div>
-            <div>AI calls: <strong>${esc(mapping.llm_calls ?? 0)}</strong></div>
-            <pre class="code-box">${esc(JSON.stringify(mapping.field_map || {}, null, 2))}</pre>
-          </div>
-          <div class="lineage-stage">
-            <h3>3. Gate 1</h3>
-            <div>Verdict: <strong>${esc(g1.verdict || "—")}</strong></div>
-            <div>Critical: ${esc(g1.critical_count ?? 0)} · Warn: ${esc(g1.warning_count ?? 0)} · SPC: ${esc(
-              g1.spc_anomaly_count ?? 0
-            )}</div>
-            <div>Findings: <strong>${esc((g1.findings || []).length)}</strong></div>
-          </div>
-          <div class="lineage-stage">
-            <h3>4. Normalise</h3>
-            <div>SKU: <code>${esc(norm.sku || data.query_sku)}</code></div>
-            <div>Brand: ${esc(norm.brand_raw || "—")} &rarr; <strong>${esc(norm.brand_norm || "—")}</strong></div>
-            <div>QOH / ATP: <strong>${esc(norm.qoh ?? "—")} / ${esc(norm.atp ?? "—")}</strong></div>
-            <div>Price / Core: <strong>$${esc(norm.unit_price ?? "—")} / $${esc(norm.core_charge ?? "0")}</strong></div>
-          </div>
-          <div class="lineage-stage">
-            <h3>5. Gate 2 (ACES/PIES)</h3>
-            <div>Verdict: <strong>${esc(g2.verdict || "—")}</strong></div>
-            <div>Has Fitment: <strong>${g2.has_fitment ? "Yes" : "No"}</strong> (Run ACES: ${esc(
-              g2.run_aces_fitment_coverage_pct ?? 0
-            )}%)</div>
-            <div>ACES: <code>${esc(JSON.stringify(g2.aces_fitment || null))}</code></div>
-          </div>
-          <div class="lineage-stage">
-            <h3>6. Publish Snapshot</h3>
-            <div>Run Status: <strong>${esc(pub.run_status || "—")}</strong> (${esc(pub.run_verdict || "—")})</div>
-            <div>Snapshot: <code>${esc(snap?.snapshot_id || "none")}</code></div>
-            <div>Receipt SHA-256: <code>${esc(pub.receipt_sha256 || "—")}</code></div>
-          </div>
-        </div>`;
+        setStatus("#explain-status", `Lineage loaded · Run ${data.run_id} · Config ${data.config_version || "—"}`);
+        $("#explain-result").innerHTML = renderLineageMarkup(data);
       } catch (e) {
         setStatus("#explain-status", `Lineage lookup failed: ${e.message}`, true);
         $("#explain-result").innerHTML = `<span class="muted">No lineage found for ${esc(supplier)} / ${esc(sku)}.</span>`;
@@ -1381,7 +1798,7 @@
     });
   });
 
-  // Dropzone drag/drop + click + keyboard activation
+  // Accessible <label id="dropzone"> drag/drop (click/keyboard handled natively by <input id="file-input">)
   const dropzone = $("#dropzone");
   if (dropzone) {
     dropzone.addEventListener("dragover", (e) => {
@@ -1394,24 +1811,28 @@
       dropzone.classList.remove("drag");
       handleUpload(e.dataTransfer.files[0]);
     });
-    dropzone.addEventListener("click", (e) => {
-      if (e.target === $("#file-input")) return;
-      $("#file-input")?.click();
-    });
-    dropzone.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        $("#file-input")?.click();
-      }
-    });
   }
 
+  $("#btn-dismiss-alert")?.addEventListener("click", clearGlobalAlert);
+  $("#header-telemetry")?.addEventListener("click", () => {
+    setTab("ops");
+    setTimeout(() => {
+      $("#ops-bottlenecks-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 100);
+  });
+
   $("#btn-clear-upload")?.addEventListener("click", clearStagedUpload);
+  $("#btn-preflight-stage")?.addEventListener("click", () => {
+    if (st.preflightFile) handleUpload(st.preflightFile);
+  });
   $("#run-switcher")?.addEventListener("change", (e) => {
     const rid = e.target.value;
     if (rid) selectRun(rid, { navigateTo: "inspector" });
     else resetActiveRunContext();
   });
+
+  $("#pub-approved-by")?.addEventListener("input", () => setFieldError("#pub-approved-by", "#pub-operator-err", ""));
+  $("#pub-reason")?.addEventListener("input", () => setFieldError("#pub-reason", "#pub-reason-err", ""));
 
   $("#preset-select").addEventListener("change", syncQuarantineToggleDefault);
   $("#file-input").addEventListener("change", (e) => handleUpload(e.target.files[0]));
@@ -1425,12 +1846,32 @@
   $("#btn-download-receipt").addEventListener("click", downloadReceipt);
   $("#btn-rollback").addEventListener("click", rollbackSnapshot);
   $("#btn-refresh-ops").addEventListener("click", () =>
-    withBusy($("#btn-refresh-ops"), "Refreshing...", () => loadOps().catch(() => {}))
+    withBusy($("#btn-refresh-ops"), "Refreshing...", () => loadOps({ showErrors: true }).catch(() => {}))
   );
   $("#btn-run-gc")?.addEventListener("click", runStagingGc);
   $("#btn-explain-sku")?.addEventListener("click", explainSkuLineage);
   $("#explain-sku")?.addEventListener("keydown", (e) => {
     if (e.key === "Enter") explainSkuLineage();
+  });
+
+  // Lineage drawer actions
+  $("#btn-lineage-close")?.addEventListener("click", () => closeLineageDrawer({ restoreFocus: true }));
+  $("#lineage-dialog")?.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    closeLineageDrawer({ restoreFocus: true });
+  });
+  $("#btn-lineage-open-ops")?.addEventListener("click", () => {
+    const ctx = st.lineageContext;
+    closeLineageDrawer({ restoreFocus: false });
+    if (!ctx) return;
+    if ($("#explain-supplier")) $("#explain-supplier").value = ctx.supplier;
+    if ($("#explain-sku")) $("#explain-sku").value = ctx.sku;
+    if ($("#explain-run-id")) $("#explain-run-id").value = ctx.runId || "";
+    $("#btn-lineage-back")?.classList.remove("hidden");
+    setTab("ops");
+    explainSkuLineage().then(() => {
+      $("#sku-lineage-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
   });
 
   // Navigation CTAs
@@ -1447,15 +1888,32 @@
   });
 
   // Findings filters
-  $("#filter-severity")?.addEventListener("change", renderFindingsTable);
-  $("#filter-gate")?.addEventListener("change", renderFindingsTable);
-  $("#filter-search")?.addEventListener("input", renderFindingsTable);
-  $("#btn-reset-filters")?.addEventListener("click", () => {
+  function hasActiveFindingsFilters() {
+    const sev = $("#filter-severity")?.value || "ALL";
+    const gate = $("#filter-gate")?.value || "ALL";
+    const q = ($("#findings-search")?.value || "").trim();
+    return sev !== "ALL" || gate !== "ALL" || q.length > 0;
+  }
+
+  function resetFindingsFilters() {
     if ($("#filter-severity")) $("#filter-severity").value = "ALL";
     if ($("#filter-gate")) $("#filter-gate").value = "ALL";
-    if ($("#filter-search")) $("#filter-search").value = "";
+    if ($("#findings-search")) $("#findings-search").value = "";
     renderFindingsTable();
+  }
+
+  $("#filter-severity")?.addEventListener("change", renderFindingsTable);
+  $("#filter-gate")?.addEventListener("change", renderFindingsTable);
+  $("#findings-search")?.addEventListener("input", renderFindingsTable);
+  $("#btn-reset-filters")?.addEventListener("click", resetFindingsFilters);
+
+  // Recent & Held Runs quick-resume on Intake
+  $("#intake-recent-runs-list")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-open-run]");
+    if (!btn) return;
+    selectRun(btn.dataset.openRun, { navigateTo: "inspector" });
   });
+  $("#btn-intake-view-queue")?.addEventListener("click", () => setTab("ops"));
 
   // Clickable WIP Queue rows
   $("#ops-queue-runs")?.addEventListener("click", (e) => {
@@ -1464,24 +1922,114 @@
     selectRun(btn.dataset.openRun, { navigateTo: "inspector" });
   });
 
-  // Clickable SKU lineage links in Findings
+  // Keyboard shortcuts legend popover & guarded global accelerators
+  function setShortcutsPopoverOpen(open, { restoreFocus = false } = {}) {
+    const pop = $("#shortcuts-popover");
+    const btn = $("#btn-shortcuts-toggle");
+    if (!pop || !btn) return;
+    pop.classList.toggle("hidden", !open);
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (!open && restoreFocus) btn.focus();
+  }
+
+  function isShortcutsPopoverOpen() {
+    const pop = $("#shortcuts-popover");
+    return Boolean(pop && !pop.classList.contains("hidden"));
+  }
+
+  $("#btn-shortcuts-toggle")?.addEventListener("click", () => {
+    setShortcutsPopoverOpen(!isShortcutsPopoverOpen());
+  });
+  $("#btn-shortcuts-close")?.addEventListener("click", () => {
+    setShortcutsPopoverOpen(false, { restoreFocus: true });
+  });
+  document.addEventListener("click", (e) => {
+    if (isShortcutsPopoverOpen() && !e.target.closest(".shortcuts-anchor")) {
+      setShortcutsPopoverOpen(false);
+    }
+  });
+
+  function isEditableFocus(target) {
+    if (!target || !(target instanceof Element)) return false;
+    const tag = target.tagName;
+    return tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || target.isContentEditable;
+  }
+
+  function getActiveTabName() {
+    return document.querySelector(".tab-btn.active")?.dataset.tab || "upload";
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    const openDialog = document.querySelector("dialog[open]");
+    if (e.key === "Escape") {
+      if (openDialog) {
+        e.preventDefault();
+        if (openDialog.id === "lineage-dialog") closeLineageDrawer({ restoreFocus: true });
+        else openDialog.close();
+        return;
+      }
+      if (isShortcutsPopoverOpen()) {
+        e.preventDefault();
+        setShortcutsPopoverOpen(false, { restoreFocus: true });
+        return;
+      }
+      if (getActiveTabName() === "inspector" && hasActiveFindingsFilters()) {
+        e.preventDefault();
+        resetFindingsFilters();
+      }
+      return;
+    }
+
+    if (openDialog || isEditableFocus(e.target)) return;
+
+    if (e.key === "1" || e.key === "2" || e.key === "3" || e.key === "4") {
+      e.preventDefault();
+      const idx = Number(e.key) - 1;
+      const tabName = VALID_TABS[idx];
+      if (tabName) setTab(tabName);
+      return;
+    }
+
+    if (e.key === "/") {
+      const activeTab = getActiveTabName();
+      if (activeTab === "inspector") {
+        const searchEl = $("#findings-search");
+        if (searchEl) {
+          e.preventDefault();
+          searchEl.focus();
+          searchEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      } else if (activeTab === "ops") {
+        const skuEl = $("#explain-sku");
+        if (skuEl) {
+          e.preventDefault();
+          skuEl.focus();
+          skuEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      }
+      return;
+    }
+
+    if (e.key === "?") {
+      e.preventDefault();
+      setShortcutsPopoverOpen(!isShortcutsPopoverOpen());
+    }
+  });
+
+  // Clickable SKU lineage links in Findings -> open inline drawer without leaving Inspector
   $("#findings-tbody")?.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-explain-sku]");
     if (!btn) return;
     const sku = btn.dataset.explainSku || "";
     const sup = btn.dataset.supplierId || $("#preset-select").value.split("|")[0];
     const rid = btn.dataset.runId || st.runId || "";
-    if ($("#explain-supplier")) $("#explain-supplier").value = sup;
-    if ($("#explain-sku")) $("#explain-sku").value = sku;
-    if ($("#explain-run-id")) $("#explain-run-id").value = rid;
-    $("#btn-lineage-back")?.classList.remove("hidden");
-    setTab("ops");
-    explainSkuLineage().then(() => {
-      $("#sku-lineage-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
+    openLineageDrawer(sup, sku, rid);
   });
 
   // Initial bootstrap
+  resetAllStagePills();
   restoreSessionOperator();
   syncQuarantineToggleDefault();
   syncRunActionStates();

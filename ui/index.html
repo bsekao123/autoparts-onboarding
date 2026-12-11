@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
   <header class="topbar">
     <div class="brand-wrap">
       <img id="brand-logo" src="./assets/autoparts-logo.svg" alt="AutoParts.com">
@@ -24,13 +26,14 @@
 
   <div class="stepper-bar" aria-label="Active Run Pipeline Status">
     <ol id="sse-stage-list" class="stage-list">
-      <li data-stage="intake">1. Intake</li>
-      <li data-stage="map">2. Map</li>
-      <li data-stage="gate1">3. Gate 1</li>
-      <li data-stage="normalise">4. Normalise</li>
-      <li data-stage="gate2">5. Gate 2</li>
-      <li data-stage="publish">6. Publish</li>
+      <li data-stage="intake"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>1. Intake</span><span class="sr-only"> (Pending)</span></li>
+      <li data-stage="map"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>2. Map</span><span class="sr-only"> (Pending)</span></li>
+      <li data-stage="gate1"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>3. Gate 1</span><span class="sr-only"> (Pending)</span></li>
+      <li data-stage="normalise"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>4. Normalise</span><span class="sr-only"> (Pending)</span></li>
+      <li data-stage="gate2"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>5. Gate 2</span><span class="sr-only"> (Pending)</span></li>
+      <li data-stage="publish"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>6. Publish</span><span class="sr-only"> (Pending)</span></li>
     </ol>
+    <span id="mobile-stage-summary" class="mobile-stage-summary" aria-hidden="true">No active run</span>
     <div class="summary-strip">
       <div class="run-switcher-wrap">
         <label for="run-switcher" class="sr-only">Switch Active Onboarding Run</label>
@@ -39,11 +42,16 @@
         </select>
       </div>
       <span id="run-summary" class="run-meta" role="status" aria-live="polite">No active run</span>
-      <span id="header-telemetry" class="run-meta telemetry-pill">Mapping Memory: — · AI Calls: — · Bottleneck: —</span>
+      <button id="header-telemetry" type="button" class="run-meta telemetry-pill telemetry-btn" aria-label="View cohort bottlenecks and telemetry">Mem: — · AI: — · Btl: —</button>
     </div>
   </div>
 
-  <main class="container">
+  <div id="global-alert" class="global-alert hidden" role="alert">
+    <span id="global-alert-text"></span>
+    <button id="btn-dismiss-alert" type="button" class="btn-ghost-sm">Dismiss</button>
+  </div>
+
+  <main id="main-content" class="container" tabindex="-1">
     <section id="tab-upload" class="tab-panel active" role="tabpanel" aria-labelledby="tab-btn-upload" data-view="upload">
       <div class="grid-2">
         <article class="card">
@@ -51,19 +59,19 @@
           <p class="card-subtitle">Upload a live supplier catalog file (up to 50 MB) to run deterministic Gate 1 schema/SPC checks and Gate 2 ACES/PIES fitment validation.</p>
           <label for="preset-select">Supplier &amp; Connector Class</label>
           <select id="preset-select">
-            <option value="sup_nexpart_midwest|conn_class_a_nexpart">Class A — Nexpart XML (sup_nexpart_midwest)</option>
-            <option value="sup_apex_erp_national|conn_class_b_erp">Class B — Major ERP (sup_apex_erp_national)</option>
-            <option value="sup_velocity_custom_api|conn_class_c_rest_api">Class C — Custom API (sup_velocity_custom_api)</option>
-            <option value="sup_heritage_flatfile|conn_class_d_legacy_flat">Class D — Legacy Flat File (sup_heritage_flatfile)</option>
-            <option value="sup_independent_garage_xlsx|conn_class_e_spreadsheet">Class E — Independent Spreadsheet (sup_independent_garage_xlsx)</option>
+            <option value="sup_nexpart_midwest|conn_class_a_nexpart">Class A: Nexpart XML (Midwest Nexpart)</option>
+            <option value="sup_apex_erp_national|conn_class_b_erp">Class B: Major ERP (Apex National ERP)</option>
+            <option value="sup_velocity_custom_api|conn_class_c_rest_api">Class C: Custom API (Velocity REST API)</option>
+            <option value="sup_heritage_flatfile|conn_class_d_legacy_flat">Class D: Legacy Flat File (Heritage Flat File)</option>
+            <option value="sup_independent_garage_xlsx|conn_class_e_spreadsheet">Class E: Independent Spreadsheet (Garage XLSX)</option>
           </select>
 
-          <div id="dropzone" class="dropzone" role="button" tabindex="0" aria-label="Choose or drop supplier feed file">
-            <p class="dropzone-title">Drop a supplier catalog file here, or click to browse</p>
-            <p class="dropzone-hint">Supports <code>.csv</code>, <code>.xlsx</code>, <code>.xml</code>, <code>.json</code>, and <code>.txt</code> up to 50 MB</p>
-            <label for="file-input" class="sr-only">Choose supplier feed file</label>
-            <input id="file-input" type="file" accept=".csv,.xlsx,.xml,.json,.txt" class="file-input-inline">
-          </div>
+          <label id="dropzone" for="file-input" class="dropzone">
+            <input id="file-input" type="file" accept=".csv,.xlsx,.xml,.json,.txt" class="sr-only">
+            <span class="dropzone-title">Drop a catalog file or click to browse</span>
+            <span class="dropzone-hint">Supports <code>.csv</code>, <code>.xlsx</code>, <code>.xml</code>, <code>.json</code>, and <code>.txt</code> up to 50 MB</span>
+            <span class="dropzone-cta" aria-hidden="true">Browse Files</span>
+          </label>
 
           <div id="staged-file-bar" class="staged-file-bar hidden">
             <span id="staged-file-info" class="staged-file-info"></span>
@@ -83,16 +91,19 @@
                 Auto-Quarantine Invalid Rows (&le;10% defect cap)
               </label>
               <p class="m7-toggle-desc">
-                Isolate invalid price or quantity rows into a downloadable CSV instead of blocking clean SKUs from advancing.
+                Isolates row-level price/quantity defects when &le;10% of rows fail; systemic errors still block.
               </p>
             </div>
-            <input id="chk-quarantine-rows" type="checkbox" class="m7-toggle-checkbox">
+            <span class="checkbox-hit">
+              <input id="chk-quarantine-rows" type="checkbox" class="m7-toggle-checkbox">
+            </span>
           </div>
 
           <div class="actions">
-            <button id="btn-start-run" type="button" class="btn-primary" disabled>Start Onboarding Run</button>
+            <button id="btn-start-run" type="button" class="btn-primary" disabled aria-describedby="start-run-hint">Start Onboarding Run</button>
             <button id="btn-download-template" type="button" class="btn-secondary">Download Class-E Template (.csv)</button>
           </div>
+          <p id="start-run-hint" class="field-hint">Upload a supplier file above to enable starting a run.</p>
         </article>
 
         <article class="card">
@@ -101,9 +112,31 @@
           <label for="preflight-input">Select local file to inspect</label>
           <input id="preflight-input" type="file" accept=".csv,.tsv,.xml,.json,.txt,.xlsx" class="file-input-block">
           <div id="preflight-summary" class="kv-list preflight-summary hidden"></div>
-          <pre id="preflight-out" class="code-box">Local browser preview only — zero files uploaded. Select a local file for instant client-side preflight...</pre>
+          <div id="preflight-handoff-bar" class="actions hidden">
+            <button id="btn-preflight-stage" type="button" class="btn-primary">Stage This File for Intake Upload</button>
+          </div>
+          <p id="preflight-empty-note" class="field-hint">Select a local file above for instant in-browser size, BOM, and header inspection.</p>
+          <details id="preflight-raw-details" class="raw-json-details">
+            <summary>Raw Preflight JSON</summary>
+            <pre id="preflight-out" class="code-box">Local browser preview only — zero files uploaded. Select a local file for instant client-side preflight...</pre>
+          </details>
         </article>
       </div>
+
+      <article id="intake-recent-runs-card" class="card hidden" aria-label="Recent and Held Onboarding Runs">
+        <div class="card-header-bar">
+          <div>
+            <h2>Recent &amp; Held Runs</h2>
+            <p class="card-subtitle">Resume held or recent supplier feeds directly in the Gate 1/2 Inspector without re-uploading.</p>
+          </div>
+          <div class="actions-inline">
+            <span id="intake-held-count" class="m8-pill num-cell">0 held</span>
+            <button id="btn-intake-view-queue" type="button" class="btn-secondary">View Full Queue</button>
+          </div>
+        </div>
+        <p class="mobile-scroll-cue" aria-hidden="true">Scroll table sideways to see status &amp; actions &rarr;</p>
+        <div id="intake-recent-runs-list" class="table-scroll"></div>
+      </article>
     </section>
 
     <section id="tab-inspector" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-inspector" data-view="inspector">
@@ -134,9 +167,9 @@
 
       <div id="mapping-panel" class="card hidden">
         <h2>Human Mapping Confirmation Required</h2>
-        <p class="card-subtitle">Assign each unseen supplier column to an AutoParts.com canonical field (or Ignore / Unmapped) before Gate 2 runs.</p>
+        <p class="card-subtitle">Assign every unseen supplier column to an AutoParts.com canonical field (or Ignore / Unmapped) before Gate 2 runs.</p>
         <div class="row-inline">
-          <label for="map-approved-by">Approved By (non-system operator)
+          <label for="map-approved-by">Operator Name
             <input id="map-approved-by" type="text" value="" autocomplete="username" placeholder="e.g. jane.doe">
           </label>
           <button id="btn-confirm-maps" type="button" class="btn-primary">Confirm Mappings</button>
@@ -161,7 +194,7 @@
       <div class="grid-2">
         <article class="card">
           <h2>ACES / PIES Fitment Coverage</h2>
-          <p class="card-subtitle">ACES covers Year/Make/Model/Engine vehicle fitment; PIES covers catalog product attributes.</p>
+          <p class="card-subtitle">Vehicle Year/Make/Model fitment &amp; product attribute completeness.</p>
           <div class="meter-row">
             <span id="aces-label">ACES Fitment</span>
             <progress id="aces-meter" max="100" value="0" aria-labelledby="aces-label"></progress>
@@ -201,7 +234,7 @@
         <div class="card-header-bar">
           <div>
             <h2>Gate 1 &amp; Gate 2 Line-Level Findings</h2>
-            <p class="card-subtitle">Click any SKU to trace end-to-end lineage from source line to publish snapshot.</p>
+            <p class="card-subtitle">Click any SKU to inspect its end-to-end lineage right here without leaving your triage view.</p>
           </div>
           <span id="findings-count-label" class="muted num-cell">0 findings</span>
         </div>
@@ -224,12 +257,13 @@
             </select>
           </div>
           <div class="filter-group filter-search">
-            <label for="filter-search" class="sr-only">Search findings by SKU, check ID, or message</label>
-            <input id="filter-search" type="search" placeholder="Filter by SKU, check ID, or message...">
+            <label for="findings-search" class="sr-only">Search findings by SKU, check ID, or message</label>
+            <input id="findings-search" type="search" placeholder="Filter by SKU, check ID, or message... (Press /)">
           </div>
           <button id="btn-reset-filters" type="button" class="btn-ghost-sm">Reset</button>
         </div>
 
+        <p class="mobile-scroll-cue" aria-hidden="true">Scroll table sideways to see all columns &rarr;</p>
         <div class="table-scroll">
           <table class="data-table">
             <thead>
@@ -302,18 +336,27 @@
           </div>
         </div>
         <div id="publish-gate-note" class="callout hidden"></div>
+        <div id="publish-warnings-box" class="publish-warnings-box hidden">
+          <strong class="publish-warnings-title">Active Warnings to Review</strong>
+          <ul id="publish-warnings-list" class="publish-warnings-list"></ul>
+        </div>
       </article>
 
       <div class="grid-2">
         <article class="card">
           <h2>Two-Key Publish &amp; Hold</h2>
           <p class="card-subtitle">Live catalog promotion requires both a passing gate verdict and an identified human operator.</p>
-          <label for="pub-approved-by">Human Operator (<code>approved_by</code>, non-system)
-            <input id="pub-approved-by" type="text" value="" autocomplete="username" placeholder="Enter your name or handle (e.g. jane.doe)">
-          </label>
-          <label for="pub-reason">Hold / Rollback Reason
-            <input id="pub-reason" type="text" placeholder="Required for Hold; optional for Publish or Rollback">
-          </label>
+          <div class="field-group">
+            <label for="pub-approved-by">Operator Name</label>
+            <input id="pub-approved-by" type="text" value="" autocomplete="username" placeholder="Enter your name or handle (e.g. jane.doe)" aria-describedby="pub-operator-hint pub-operator-err">
+            <span id="pub-operator-hint" class="field-hint">Recorded in the Forensic Audit Receipt (cannot be &ldquo;system&rdquo;).</span>
+            <span id="pub-operator-err" class="field-error" role="alert"></span>
+          </div>
+          <div class="field-group">
+            <label for="pub-reason">Hold / Rollback Reason</label>
+            <input id="pub-reason" type="text" placeholder="Required when placing a run on Hold; optional for Rollback" aria-describedby="pub-reason-err">
+            <span id="pub-reason-err" class="field-error" role="alert"></span>
+          </div>
           <div class="publish-action-groups">
             <div class="actions">
               <button id="btn-publish" type="button" class="btn-publish" disabled>Approve &amp; Publish</button>
@@ -332,7 +375,11 @@
           <h2>Forensic Audit Receipt</h2>
           <p class="card-subtitle">Immutable SHA-256 chain recording operator sign-off, input hash, config version, and snapshot rollback status.</p>
           <div id="receipt-summary" class="kv-list receipt-summary hidden"></div>
-          <pre id="receipt-box" class="code-box">No receipt loaded yet.</pre>
+          <p id="receipt-empty-note" class="field-hint">No receipt loaded yet. Select a published or held run to inspect its signed audit record.</p>
+          <details id="receipt-raw-details" class="raw-json-details">
+            <summary>Raw Receipt JSON</summary>
+            <pre id="receipt-box" class="code-box">No receipt loaded yet.</pre>
+          </details>
         </article>
       </div>
     </section>
@@ -345,6 +392,7 @@
         </div>
         <button id="btn-refresh-ops" type="button" class="btn-secondary">Refresh Ops Telemetry</button>
       </div>
+      <div id="ops-error-banner" class="callout is-block hidden" role="alert"></div>
 
       <article class="card">
         <div class="card-header-bar">
@@ -354,6 +402,7 @@
           </div>
         </div>
         <div id="ops-queue-box" class="kv-inline-strip"></div>
+        <p class="mobile-scroll-cue" aria-hidden="true">Scroll table sideways to see status &amp; actions &rarr;</p>
         <div id="ops-queue-runs" class="ops-table-wrap table-scroll"></div>
       </article>
 
@@ -365,7 +414,7 @@
             <span class="muted">Loading Goodhart Guards...</span>
           </div>
         </article>
-        <article class="card">
+        <article id="ops-bottlenecks-card" class="card">
           <h2>Cohort Bottlenecks</h2>
           <div id="ops-bottlenecks-box" class="kv-list"></div>
           <div id="ops-bottlenecks-table" class="ops-table-wrap table-scroll"></div>
@@ -392,7 +441,7 @@
           </div>
           <div class="m8-stat-tile">
             <span class="m8-stat-label">Action-Required Escalations</span>
-            <strong id="ops-watch-escalations" class="m8-stat-val m8-stat-accent num-cell">0</strong>
+            <strong id="ops-watch-escalations" class="m8-stat-val num-cell">0</strong>
           </div>
         </div>
         <div id="ops-watch-recent" class="m8-watch-recent table-scroll">
@@ -400,49 +449,70 @@
         </div>
       </article>
 
-      <div class="grid-2">
-        <article class="card">
-          <h2>Staging Cleanup (<code>onboard gc</code>)</h2>
-          <p class="card-subtitle">Prune old staging artifacts while retaining the most recent runs and checkpointing database WAL.</p>
-          <div class="row-inline">
-            <label for="gc-keep-last">Keep Last Runs
-              <input id="gc-keep-last" type="number" min="0" value="5">
-            </label>
-            <button id="btn-run-gc" type="button" class="btn-secondary">Run Staging Cleanup</button>
+      <article class="card" id="sku-lineage-card">
+        <div class="card-header-bar">
+          <div>
+            <h2>End-to-End SKU Lineage Lookup</h2>
+            <p class="card-subtitle">Trace any staged SKU from its uploaded source file and line number through Gate 1, Normalise, Gate 2 ACES/PIES fitment, and Publish Snapshot.</p>
           </div>
-          <div id="ops-gc-status" class="status-box" role="status" aria-live="polite"></div>
-        </article>
+          <button id="btn-lineage-back" type="button" class="btn-ghost-sm hidden">&larr; Back to Findings</button>
+        </div>
+        <div class="lineage-form-row">
+          <label for="explain-supplier">Supplier ID
+            <input id="explain-supplier" type="text" value="sup_nexpart_midwest" placeholder="e.g. sup_nexpart_midwest">
+          </label>
+          <label for="explain-sku">SKU / Part Number
+            <input id="explain-sku" type="text" placeholder="e.g. BOSCH:SPK4410 (Press /)">
+          </label>
+          <label for="explain-run-id">Run ID (optional)
+            <input id="explain-run-id" type="text" placeholder="Latest run if blank">
+          </label>
+          <button id="btn-explain-sku" type="button" class="btn-primary lineage-submit-btn">Trace SKU Lineage</button>
+        </div>
+        <div id="explain-status" class="status-box" role="status" aria-live="polite"></div>
+        <div id="explain-result" class="lineage-result">
+          <span class="muted">Enter a supplier and SKU (or click a SKU in Gate 1/2 Findings) to inspect end-to-end lineage.</span>
+        </div>
+      </article>
 
-        <article class="card" id="sku-lineage-card">
-          <div class="card-header-bar">
-            <div>
-              <h2>End-to-End SKU Lineage Lookup</h2>
-              <p class="card-subtitle">Trace any staged SKU from its uploaded source file and line number through Gate 1, Normalise, Gate 2 ACES/PIES fitment, and Publish Snapshot.</p>
-            </div>
-            <button id="btn-lineage-back" type="button" class="btn-ghost-sm hidden">&larr; Back to Findings</button>
+      <article class="card">
+        <div class="card-header-bar">
+          <div>
+            <h2>Staging Cleanup</h2>
+            <p class="card-subtitle">Prune old staging artifacts while retaining the most recent runs and checkpointing database storage.</p>
           </div>
-          <div class="lineage-form-grid">
-            <label for="explain-supplier">Supplier ID
-              <input id="explain-supplier" type="text" value="sup_nexpart_midwest" placeholder="e.g. sup_nexpart_midwest">
-            </label>
-            <label for="explain-sku">SKU / Part Number
-              <input id="explain-sku" type="text" placeholder="e.g. BOSCH:SPK4410">
-            </label>
-            <label for="explain-run-id">Run ID (optional)
-              <input id="explain-run-id" type="text" placeholder="Latest run if blank">
-            </label>
-          </div>
-          <div class="actions">
-            <button id="btn-explain-sku" type="button" class="btn-primary">Trace SKU Lineage</button>
-          </div>
-          <div id="explain-status" class="status-box" role="status" aria-live="polite"></div>
-          <div id="explain-result" class="lineage-result">
-            <span class="muted">Enter a supplier and SKU (or click a SKU in Gate 1/2 Findings) to inspect end-to-end lineage.</span>
-          </div>
-        </article>
-      </div>
+        </div>
+        <div class="row-inline gc-inline-row">
+          <label for="gc-keep-last">Keep Last Runs
+            <input id="gc-keep-last" type="number" min="0" value="5">
+          </label>
+          <button id="btn-run-gc" type="button" class="btn-secondary">Run Staging Cleanup</button>
+        </div>
+        <div id="ops-gc-status" class="status-box" role="status" aria-live="polite"></div>
+      </article>
     </section>
   </main>
+
+  <footer class="workbench-footer">
+    <span class="footer-note">AutoParts.com Supplier Onboarding Workbench</span>
+    <div class="shortcuts-anchor">
+      <button id="btn-shortcuts-toggle" type="button" class="btn-ghost-sm shortcuts-trigger" aria-expanded="false" aria-controls="shortcuts-popover">
+        <kbd>?</kbd> Keyboard Shortcuts
+      </button>
+      <div id="shortcuts-popover" class="shortcuts-popover hidden" role="region" aria-label="Keyboard shortcuts">
+        <div class="shortcuts-popover-header">
+          <strong>Keyboard Shortcuts</strong>
+          <button id="btn-shortcuts-close" type="button" class="btn-ghost-sm" aria-label="Close keyboard shortcuts">Close</button>
+        </div>
+        <dl class="shortcuts-list">
+          <div><dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Switch top-level tabs</dd></div>
+          <div><dt><kbd>/</kbd></dt><dd>Focus Findings search or SKU lookup</dd></div>
+          <div><dt><kbd>Esc</kbd></dt><dd>Close dialog or clear Findings filters</dd></div>
+          <div><dt><kbd>?</kbd></dt><dd>Toggle this shortcut legend</dd></div>
+        </dl>
+      </div>
+    </div>
+  </footer>
 
   <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-desc">
     <form method="dialog" class="confirm-dialog-inner">
@@ -457,6 +527,23 @@
         <button id="btn-dialog-confirm" type="button" class="btn-primary">Confirm</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="lineage-dialog" class="lineage-dialog" aria-labelledby="lineage-dialog-title">
+    <div class="lineage-dialog-inner">
+      <div class="lineage-dialog-header">
+        <div>
+          <h2 id="lineage-dialog-title">SKU Lineage Trace</h2>
+          <p id="lineage-dialog-subtitle" class="card-subtitle"></p>
+        </div>
+        <div class="actions-inline">
+          <button id="btn-lineage-open-ops" type="button" class="btn-ghost-sm">Open in Ops Lookup</button>
+          <button id="btn-lineage-close" type="button" class="btn-secondary">Close</button>
+        </div>
+      </div>
+      <div id="lineage-dialog-status" class="status-box" role="status" aria-live="polite"></div>
+      <div id="lineage-dialog-body" class="lineage-result"></div>
+    </div>
   </dialog>
 
   <script src="./app.js"></script>

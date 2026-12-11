@@ -33,7 +33,7 @@
       <li data-stage="gate2"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>5. Gate 2</span><span class="sr-only"> (Pending)</span></li>
       <li data-stage="publish"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>6. Publish</span><span class="sr-only"> (Pending)</span></li>
     </ol>
-    <span id="mobile-stage-summary" class="mobile-stage-summary" aria-hidden="true">No active run</span>
+    <span id="mobile-stage-summary" class="mobile-stage-summary" role="status" aria-live="polite">No active run</span>
     <div class="summary-strip">
       <div class="run-switcher-wrap">
         <label for="run-switcher" class="sr-only">Switch Active Onboarding Run</label>
@@ -53,18 +53,27 @@
 
   <main id="main-content" class="container" tabindex="-1">
     <section id="tab-upload" class="tab-panel active" role="tabpanel" aria-labelledby="tab-btn-upload" data-view="upload">
-      <div class="grid-2">
+      <div class="intake-grid">
         <article class="card">
           <h2>Supplier Feed Intake</h2>
           <p class="card-subtitle">Upload a live supplier catalog file (up to 50 MB) to run deterministic Gate 1 schema/SPC checks and Gate 2 ACES/PIES fitment validation.</p>
-          <label for="preset-select">Supplier &amp; Connector Class</label>
-          <select id="preset-select">
-            <option value="sup_nexpart_midwest|conn_class_a_nexpart">Class A: Nexpart XML (Midwest Nexpart)</option>
-            <option value="sup_apex_erp_national|conn_class_b_erp">Class B: Major ERP (Apex National ERP)</option>
-            <option value="sup_velocity_custom_api|conn_class_c_rest_api">Class C: Custom API (Velocity REST API)</option>
-            <option value="sup_heritage_flatfile|conn_class_d_legacy_flat">Class D: Legacy Flat File (Heritage Flat File)</option>
-            <option value="sup_independent_garage_xlsx|conn_class_e_spreadsheet">Class E: Independent Spreadsheet (Garage XLSX)</option>
-          </select>
+          <div class="intake-top-fields">
+            <div class="field-group">
+              <label for="preset-select">Supplier &amp; Connector Class</label>
+              <select id="preset-select">
+                <option value="sup_nexpart_midwest|conn_class_a_nexpart">Class A: Nexpart XML (Midwest Nexpart)</option>
+                <option value="sup_apex_erp_national|conn_class_b_erp">Class B: Major ERP (Apex National ERP)</option>
+                <option value="sup_velocity_custom_api|conn_class_c_rest_api">Class C: Custom API (Velocity REST API)</option>
+                <option value="sup_heritage_flatfile|conn_class_d_legacy_flat">Class D: Legacy Flat File (Heritage Flat File)</option>
+                <option value="sup_independent_garage_xlsx|conn_class_e_spreadsheet">Class E: Independent Spreadsheet (Garage XLSX)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="intake-operator-name">Operator Name</label>
+              <input id="intake-operator-name" type="text" value="" autocomplete="username" placeholder="e.g. jane.doe" aria-describedby="intake-operator-err">
+              <span id="intake-operator-err" class="field-error" role="alert"></span>
+            </div>
+          </div>
 
           <label id="dropzone" for="file-input" class="dropzone">
             <input id="file-input" type="file" accept=".csv,.xlsx,.xml,.json,.txt" class="sr-only">
@@ -106,7 +115,7 @@
           <p id="start-run-hint" class="field-hint">Upload a supplier file above to enable starting a run.</p>
         </article>
 
-        <article class="card">
+        <article class="card card-secondary">
           <h2>Zero-Upload Client-Side Preflight</h2>
           <p class="card-subtitle"><strong>Local browser preview only — zero files uploaded.</strong> Inspect file size (&le;50 MB), UTF-8 BOM, Excel workbook vs. XML vs. delimited headers in browser memory before submitting.</p>
           <label for="preflight-input">Select local file to inspect</label>
@@ -134,12 +143,18 @@
             <button id="btn-intake-view-queue" type="button" class="btn-secondary">View Full Queue</button>
           </div>
         </div>
-        <p class="mobile-scroll-cue" aria-hidden="true">Scroll table sideways to see status &amp; actions &rarr;</p>
         <div id="intake-recent-runs-list" class="table-scroll"></div>
       </article>
     </section>
 
     <section id="tab-inspector" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-inspector" data-view="inspector">
+      <div id="inspector-loading-state" class="empty-run-banner hidden" role="status" aria-live="polite">
+        <div>
+          <strong id="inspector-loading-title">Loading onboarding run...</strong>
+          <p class="empty-run-copy">Fetching Gate 1/2 findings, ACES/PIES fitment coverage, and Forensic Audit Receipt.</p>
+        </div>
+      </div>
+
       <div id="inspector-empty-state" class="empty-run-banner">
         <div>
           <strong>No onboarding run selected.</strong>
@@ -258,14 +273,13 @@
           </div>
           <div class="filter-group filter-search">
             <label for="findings-search" class="sr-only">Search findings by SKU, check ID, or message</label>
-            <input id="findings-search" type="search" placeholder="Filter by SKU, check ID, or message... (Press /)">
+            <input id="findings-search" type="search" placeholder="Search SKU, check ID, or message...">
           </div>
           <button id="btn-reset-filters" type="button" class="btn-ghost-sm">Reset</button>
         </div>
 
-        <p class="mobile-scroll-cue" aria-hidden="true">Scroll table sideways to see all columns &rarr;</p>
         <div class="table-scroll">
-          <table class="data-table">
+          <table id="findings-table" class="data-table mobile-stack-table">
             <thead>
               <tr>
                 <th>Gate</th>
@@ -287,6 +301,13 @@
     </section>
 
     <section id="tab-publish" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-publish" data-view="publish">
+      <div id="publish-loading-state" class="empty-run-banner hidden" role="status" aria-live="polite">
+        <div>
+          <strong id="publish-loading-title">Loading run verification summary...</strong>
+          <p class="empty-run-copy">Fetching gate verdicts, staged SKU counts, and Forensic Audit Receipt.</p>
+        </div>
+      </div>
+
       <div id="publish-empty-state" class="empty-run-banner">
         <div>
           <strong>No active run selected for publication.</strong>
@@ -306,6 +327,7 @@
           </div>
           <div class="actions-inline">
             <span id="pub-sum-verdict-badge" class="verdict-badge">PENDING</span>
+            <button id="btn-pub-copy-email" type="button" class="btn-primary hidden">Copy One-Email Diagnostic</button>
             <button id="btn-pub-review-inspector" type="button" class="btn-secondary">Inspect Gate Findings</button>
           </div>
         </div>
@@ -349,7 +371,7 @@
           <div class="field-group">
             <label for="pub-approved-by">Operator Name</label>
             <input id="pub-approved-by" type="text" value="" autocomplete="username" placeholder="Enter your name or handle (e.g. jane.doe)" aria-describedby="pub-operator-hint pub-operator-err">
-            <span id="pub-operator-hint" class="field-hint">Recorded in the Forensic Audit Receipt (cannot be &ldquo;system&rdquo;).</span>
+            <span id="pub-operator-hint" class="field-hint">Recorded in the Forensic Audit Receipt (cannot be &ldquo;system&rdquo; or &ldquo;operator&rdquo;).</span>
             <span id="pub-operator-err" class="field-error" role="alert"></span>
           </div>
           <div class="field-group">
@@ -363,7 +385,7 @@
               <button id="btn-hold" type="button" class="btn-warn" disabled>Hold Run</button>
               <button id="btn-download-receipt" type="button" class="btn-secondary" disabled>Download Receipt JSON</button>
             </div>
-            <div class="danger-action-strip">
+            <div id="danger-action-strip" class="danger-action-strip">
               <span class="danger-label">Emergency Rollback</span>
               <button id="btn-rollback" type="button" class="btn-danger" disabled>Rollback Snapshot</button>
             </div>
@@ -400,10 +422,10 @@
             <h2>WIP Queue</h2>
             <p class="card-subtitle">Click any active or held run to open it directly in the Gate 1/2 Inspector.</p>
           </div>
+          <span id="ops-queue-count" class="m8-pill num-cell">0 runs</span>
         </div>
         <div id="ops-queue-box" class="kv-inline-strip"></div>
-        <p class="mobile-scroll-cue" aria-hidden="true">Scroll table sideways to see status &amp; actions &rarr;</p>
-        <div id="ops-queue-runs" class="ops-table-wrap table-scroll"></div>
+        <div id="ops-queue-runs" class="ops-queue-wrap table-scroll"></div>
       </article>
 
       <div class="grid-2">
@@ -417,7 +439,7 @@
         <article id="ops-bottlenecks-card" class="card">
           <h2>Cohort Bottlenecks</h2>
           <div id="ops-bottlenecks-box" class="kv-list"></div>
-          <div id="ops-bottlenecks-table" class="ops-table-wrap table-scroll"></div>
+          <div id="ops-bottlenecks-table" class="table-scroll"></div>
         </article>
       </div>
 

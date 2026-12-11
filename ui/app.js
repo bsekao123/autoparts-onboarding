@@ -234,12 +234,14 @@
     }
   }
 
+  const RESERVED_ACTORS = new Set(["system", "operator"]);
+
   function rememberOperator(name) {
-    if (!name) return;
+    if (!name || RESERVED_ACTORS.has(name.toLowerCase())) return;
     try {
       sessionStorage.setItem(SESSION_OPERATOR_KEY, name);
     } catch (_) {}
-    ["#map-approved-by", "#pub-approved-by"].forEach((sel) => {
+    ["#intake-operator-name", "#map-approved-by", "#pub-approved-by"].forEach((sel) => {
       const inp = $(sel);
       if (inp && !inp.value.trim()) inp.value = name;
     });
@@ -248,7 +250,7 @@
   function getSessionOperator() {
     try {
       const saved = sessionStorage.getItem(SESSION_OPERATOR_KEY);
-      if (saved && saved.toLowerCase() !== "system") return saved;
+      if (saved && !RESERVED_ACTORS.has(saved.toLowerCase())) return saved;
     } catch (_) {}
     return "";
   }
@@ -260,8 +262,8 @@
 
   function validateOperator(inputSelector, statusSelector, fieldErrSelector = null) {
     const val = ($(inputSelector)?.value || "").trim();
-    if (!val || val.toLowerCase() === "system") {
-      const msg = 'Enter your name or handle (cannot be blank or "system").';
+    if (!val || RESERVED_ACTORS.has(val.toLowerCase())) {
+      const msg = 'Enter your name or handle (cannot be blank, "system", or "operator").';
       if (fieldErrSelector) setFieldError(inputSelector, fieldErrSelector, msg);
       else setStatus(statusSelector, msg, true);
       $(inputSelector)?.focus();
@@ -350,18 +352,42 @@
         btnOk.removeEventListener("click", onConfirm);
         btnCancel.removeEventListener("click", onCancel);
         dlg.removeEventListener("cancel", onCancel);
+        dlg.removeEventListener("close", onClose);
         if (dlg.open) dlg.close();
         if (opener && typeof opener.focus === "function") opener.focus();
         resolve(accepted);
       };
       const onConfirm = () => finish(true);
       const onCancel = () => finish(false);
+      const onClose = () => finish(false);
       btnOk.addEventListener("click", onConfirm);
       btnCancel.addEventListener("click", onCancel);
       dlg.addEventListener("cancel", onCancel);
+      dlg.addEventListener("close", onClose);
       dlg.showModal();
       btnCancel.focus();
     });
+  }
+
+  function shortRunSuffix(runId) {
+    const id = String(runId || "");
+    const numMatch = id.match(/-(\d+)$/);
+    if (numMatch) return `#${numMatch[1]}`;
+    const tail = id.split("-").pop() || "";
+    return tail.length > 6 ? tail.slice(-4) : tail;
+  }
+
+  function formatRunSwitcherOption(r) {
+    const sup = friendlySupplier(r.supplier_id);
+    const fname = r.input_filename ? String(r.input_filename) : "";
+    const shortFile = fname.length > 26 ? `${fname.slice(0, 23)}...` : fname;
+    const suffix = shortRunSuffix(r.run_id);
+    const statusTag = r.status === "ROLLED_BACK" ? "ROLLED BACK" : r.verdict || r.status || "PENDING";
+    const timeTag = r.started_at ? ` · ${formatShortTime(r.started_at).replace(" UTC", "")}` : "";
+    const fileTag = shortFile ? ` · ${shortFile}` : "";
+    const suffixTag = suffix ? ` (${suffix})` : "";
+    const label = `${sup}${fileTag}${suffixTag} · ${statusTag}${timeTag}`;
+    return `<option value="${esc(r.run_id)}" title="${esc(r.run_id)}">${esc(label)}</option>`;
   }
 
   function populateRunSwitcher() {
@@ -379,18 +405,58 @@
       });
     }
     st.knownRuns.forEach((r) => {
-      if (r?.run_id && !byId.has(r.run_id)) byId.set(r.run_id, r);
+      if (!r?.run_id) return;
+      if (!byId.has(r.run_id)) {
+        byId.set(r.run_id, r);
+      } else {
+        const cur = byId.get(r.run_id);
+        if (!cur.input_filename && r.input_filename) cur.input_filename = r.input_filename;
+        if (!cur.started_at && r.started_at) cur.started_at = r.started_at;
+      }
     });
-    const options = [`<option value="">Select a run (${byId.size} available)</option>`];
+
+    const activeGroup = [];
+    const heldGroup = [];
+    const otherGroup = [];
     byId.forEach((r) => {
-      const sup = friendlySupplier(r.supplier_id);
-      const statusTag = r.status === "ROLLED_BACK" ? "ROLLED BACK" : r.verdict || r.status || "PENDING";
-      const timeTag = r.started_at ? ` · ${formatShortTime(r.started_at).replace(" UTC", "")}` : "";
-      const label = `${sup} · ${statusTag}${timeTag}`;
-      options.push(`<option value="${esc(r.run_id)}" title="${esc(r.run_id)}">${esc(label)}</option>`);
+      const s = String(r.status || "").toUpperCase();
+      if (s === "RUNNING" || s === "AWAITING_MAPPING_CONFIRMATION" || s === "ACTIVE") activeGroup.push(r);
+      else if (s === "HELD") heldGroup.push(r);
+      else otherGroup.push(r);
     });
-    sel.innerHTML = options.join("");
+
+    const parts = [`<option value="">Select a run (${byId.size} available)</option>`];
+    if (activeGroup.length) {
+      parts.push(`<optgroup label="Active (${activeGroup.length})">${activeGroup.map(formatRunSwitcherOption).join("")}</optgroup>`);
+    }
+    if (heldGroup.length) {
+      parts.push(`<optgroup label="Held (${heldGroup.length})">${heldGroup.map(formatRunSwitcherOption).join("")}</optgroup>`);
+    }
+    if (otherGroup.length) {
+      parts.push(`<optgroup label="Completed &amp; Archived (${otherGroup.length})">${otherGroup.map(formatRunSwitcherOption).join("")}</optgroup>`);
+    }
+    sel.innerHTML = parts.join("");
     sel.value = st.runId || "";
+  }
+
+  function setRunLoadingState(loading, runId = "") {
+    const iLoad = $("#inspector-loading-state");
+    const pLoad = $("#publish-loading-state");
+    if (loading) {
+      if ($("#inspector-loading-title")) {
+        $("#inspector-loading-title").textContent = runId ? `Loading run ${runId}...` : "Loading onboarding run...";
+      }
+      if ($("#publish-loading-title")) {
+        $("#publish-loading-title").textContent = runId ? `Loading verification summary for ${runId}...` : "Loading run verification summary...";
+      }
+      iLoad?.classList.remove("hidden");
+      pLoad?.classList.remove("hidden");
+      $("#inspector-empty-state")?.classList.add("hidden");
+      $("#publish-empty-state")?.classList.add("hidden");
+    } else {
+      iLoad?.classList.add("hidden");
+      pLoad?.classList.add("hidden");
+    }
   }
 
   function clearCopyStatus() {
@@ -436,6 +502,7 @@
     st.oneEmailLoaded = false;
     persistRunId(null);
     clearCopyStatus();
+    setRunLoadingState(false);
 
     resetAllStagePills();
     $("#run-summary").textContent = "No active run";
@@ -472,18 +539,25 @@
     const verdict = st.runData?.verdict || null;
     const status = String(st.runData?.status || "").toUpperCase();
     const isBlocked = verdict === "BLOCK";
+    const isHeld = status === "HELD";
     const isTerminal = TERMINAL_NO_PUBLISH.has(status);
     const canPublish = hasRun && !isBlocked && !isTerminal && status !== "AWAITING_MAPPING_CONFIRMATION";
-    const canHold = hasRun && !isTerminal;
+    const canHold = hasRun && !isTerminal && !isHeld;
+    const rollbackOk = Boolean(st.snapshotId && st.receiptData?.rollback_available);
+    const canMutate = hasRun && (canPublish || canHold || rollbackOk);
 
     if ($("#btn-copy-email")) $("#btn-copy-email").disabled = !hasRun;
     if ($("#btn-publish")) $("#btn-publish").disabled = !canPublish;
-    if ($("#btn-hold")) $("#btn-hold").disabled = !canHold;
-    if ($("#btn-download-receipt")) $("#btn-download-receipt").disabled = !hasRun;
-    if ($("#btn-rollback")) {
-      const rollbackOk = Boolean(st.snapshotId && st.receiptData?.rollback_available);
-      $("#btn-rollback").disabled = !rollbackOk;
+    const holdBtn = $("#btn-hold");
+    if (holdBtn) {
+      holdBtn.disabled = !canHold;
+      holdBtn.textContent = isHeld ? "Already On Hold" : "Hold Run";
     }
+    if ($("#btn-download-receipt")) $("#btn-download-receipt").disabled = !hasRun;
+    if ($("#btn-rollback")) $("#btn-rollback").disabled = !rollbackOk;
+    $("#danger-action-strip")?.classList.toggle("is-inactive", !rollbackOk);
+    if ($("#pub-approved-by")) $("#pub-approved-by").disabled = !canMutate;
+    if ($("#pub-reason")) $("#pub-reason").disabled = !canMutate;
   }
 
   async function loadTokensAndHealth() {
@@ -628,6 +702,17 @@
   async function startRun() {
     if (!st.upload) return;
     clearGlobalAlert();
+    const intakeActorInput = ($("#intake-operator-name")?.value || "").trim();
+    const cachedActor =
+      intakeActorInput ||
+      ($("#map-approved-by")?.value || "").trim() ||
+      ($("#pub-approved-by")?.value || "").trim() ||
+      getSessionOperator();
+    if (cachedActor && !intakeActorInput && $("#intake-operator-name")) {
+      $("#intake-operator-name").value = cachedActor;
+    }
+    const actor = validateOperator("#intake-operator-name", "#upload-status", "#intake-operator-err");
+    if (!actor) return;
     const btn = $("#btn-start-run");
     await withBusy(btn, "Starting Run...", async () => {
       const [supplier_id, connector_id] = $("#preset-select").value.split("|");
@@ -640,11 +725,6 @@
       st.oneEmailLoaded = false;
       resetAllStagePills();
       try {
-        const actor =
-          ($("#map-approved-by")?.value || "").trim() ||
-          ($("#pub-approved-by")?.value || "").trim() ||
-          getSessionOperator() ||
-          "operator";
         const fd = new FormData();
         fd.append("supplier_id", supplier_id);
         fd.append("connector_id", connector_id);
@@ -826,11 +906,16 @@
           : "—";
         const sevCls = r.severity === "CRITICAL" ? "badge-err" : "badge-warn";
         return (
-          `<tr><td>${esc(r.gate)}</td><td class="num-cell">${esc(lineText)}</td><td>${skuCell}</td>` +
-          `<td><code>${esc(r.check_id)}</code></td><td><span class="${sevCls}">${esc(r.severity)}</span></td>` +
-          `<td>${esc(r.category)}</td><td>${esc(r.message)}</td><td class="num-cell">${esc(
-            r.total_failure_count
-          )}${r.is_capped ? " (capped)" : ""}</td></tr>`
+          `<tr><td data-label="Gate">${esc(r.gate)}</td>` +
+          `<td data-label="Line" class="num-cell">${esc(lineText)}</td>` +
+          `<td data-label="SKU">${skuCell}</td>` +
+          `<td data-label="Check ID"><code>${esc(r.check_id)}</code></td>` +
+          `<td data-label="Severity"><span class="${sevCls}">${esc(r.severity)}</span></td>` +
+          `<td data-label="Category">${esc(r.category)}</td>` +
+          `<td data-label="Message">${esc(r.message)}</td>` +
+          `<td data-label="Count / Cap" class="num-cell">${esc(r.total_failure_count)}${
+            r.is_capped ? " (capped)" : ""
+          }</td></tr>`
         );
       })
       .join("");
@@ -861,6 +946,7 @@
     const heroTone =
       isFailed || isBlocked ? "verdict-block" : isRolledBack ? "verdict-warn" : verdict === "PASS" ? "verdict-pass" : "verdict-warn";
 
+    setRunLoadingState(false);
     $("#inspector-empty-state")?.classList.add("hidden");
     $("#publish-empty-state")?.classList.add("hidden");
 
@@ -889,7 +975,11 @@
         "hidden",
         isBlocked || isRolledBack || isFailed || status === "AWAITING_MAPPING_CONFIRMATION"
       );
-      $("#btn-hero-to-hold")?.classList.toggle("hidden", !isBlocked || isRolledBack || isFailed);
+      const holdHeroBtn = $("#btn-hero-to-hold");
+      if (holdHeroBtn) {
+        holdHeroBtn.classList.toggle("hidden", !isBlocked || isRolledBack || isFailed);
+        holdHeroBtn.textContent = status === "HELD" ? "View Hold & Receipt" : "Review Hold Options";
+      }
     }
 
     const pubCard = $("#publish-summary-card");
@@ -906,6 +996,7 @@
       $("#pub-sum-spc").textContent = spcCount ? `${spcCount} anomaly badge${spcCount === 1 ? "" : "s"}` : "None";
 
       const noteEl = $("#publish-gate-note");
+      $("#btn-pub-copy-email")?.classList.toggle("hidden", !isBlocked || isRolledBack || isFailed);
       if (noteEl) {
         if (isRolledBack) {
           noteEl.className = "callout";
@@ -915,14 +1006,22 @@
           noteEl.className = "callout is-block";
           noteEl.textContent =
             "This run failed during execution and cannot be published. Review the findings and start a new run from Intake.";
+        } else if (isBlocked && status === "HELD") {
+          noteEl.className = "callout is-block";
+          noteEl.textContent =
+            "This run is already on Hold and Approve & Publish is disabled because Gate 1 or Gate 2 returned BLOCK. Copy the One-Email Supplier Diagnostic above to send line-numbered fixes to the supplier.";
         } else if (isBlocked) {
           noteEl.className = "callout is-block";
           noteEl.textContent =
-            "Approve & Publish is disabled because Gate 1 or Gate 2 returned BLOCK. Copy the One-Email Supplier Diagnostic or place the run on Hold with a reason.";
+            "Approve & Publish is disabled because Gate 1 or Gate 2 returned BLOCK. Copy the One-Email Supplier Diagnostic above or place the run on Hold with a reason.";
         } else if (isPublished) {
           noteEl.className = "callout is-ok";
           noteEl.textContent =
             "This run is already published. You can download the Forensic Audit Receipt or trigger an emergency Snapshot Rollback below.";
+        } else if (status === "HELD") {
+          noteEl.className = "callout";
+          noteEl.textContent =
+            "This run is currently on Hold. Review the findings below and enter your operator name when ready to Approve & Publish.";
         } else if (totalWarn > 0 || spcCount > 0) {
           noteEl.className = "callout";
           noteEl.textContent = `Review the ${totalWarn} warning${totalWarn === 1 ? "" : "s"} and ${spcCount} SPC alert${
@@ -936,7 +1035,9 @@
 
       const warnBox = $("#publish-warnings-box");
       const warnList = $("#publish-warnings-list");
-      const warnings = st.allFindings.filter((r) => String(r.severity || "").toUpperCase() === "WARNING");
+      const warnings = st.allFindings.filter(
+        (r) => String(r.severity || "").toUpperCase() === "WARNING" && String(r.category || "").toLowerCase() !== "spc_anomaly"
+      );
       if (warnBox && warnList) {
         if (!isRolledBack && !isFailed && (warnings.length > 0 || spcBadges.length > 0)) {
           const items = [
@@ -1464,22 +1565,26 @@
       }
 
       const queueRunsEl = $("#ops-queue-runs");
+      const queueCountEl = $("#ops-queue-count");
+      const combinedRuns = [...activeRuns, ...heldRuns];
+      if (queueCountEl) {
+        queueCountEl.textContent = `${combinedRuns.length} ${combinedRuns.length === 1 ? "run" : "runs"}`;
+      }
       if (queueRunsEl) {
-        const combinedRuns = [...activeRuns, ...heldRuns];
         queueRunsEl.innerHTML = combinedRuns.length
-          ? `<table class="data-table"><thead><tr><th>Run ID</th><th>Supplier</th><th>Input File</th><th>Started</th><th>Status</th><th>Verdict</th><th>Action</th></tr></thead><tbody>${combinedRuns
+          ? `<table class="data-table mobile-stack-table"><thead><tr><th>Run ID</th><th>Supplier</th><th>Input File</th><th>Started</th><th>Status</th><th>Verdict</th><th>Action</th></tr></thead><tbody>${combinedRuns
               .map((r) => {
                 const vCls = r.verdict === "PASS" ? "badge-pass" : r.verdict === "BLOCK" ? "badge-err" : "badge-warn";
                 return (
-                  `<tr><td><button type="button" class="btn-link-run" data-open-run="${esc(r.run_id)}">${esc(
+                  `<tr><td data-label="Run ID"><button type="button" class="btn-link-run" data-open-run="${esc(r.run_id)}">${esc(
                     r.run_id
                   )}</button></td>` +
-                  `<td>${esc(friendlySupplier(r.supplier_id))}</td>` +
-                  `<td>${esc(r.input_filename || "—")}</td>` +
-                  `<td class="num-cell">${esc(formatShortTime(r.started_at))}</td>` +
-                  `<td>${esc(r.status)}</td>` +
-                  `<td><span class="${vCls}">${esc(r.verdict || "PENDING")}</span></td>` +
-                  `<td><button type="button" class="btn-ghost-sm" data-open-run="${esc(r.run_id)}">Inspect</button></td></tr>`
+                  `<td data-label="Supplier">${esc(friendlySupplier(r.supplier_id))}</td>` +
+                  `<td data-label="Input File">${esc(r.input_filename || "—")}</td>` +
+                  `<td data-label="Started" class="num-cell">${esc(formatShortTime(r.started_at))}</td>` +
+                  `<td data-label="Status">${esc(r.status)}</td>` +
+                  `<td data-label="Verdict"><span class="${vCls}">${esc(r.verdict || "PENDING")}</span></td>` +
+                  `<td data-label="Action"><button type="button" class="btn-ghost-sm" data-open-run="${esc(r.run_id)}">Inspect</button></td></tr>`
                 );
               })
               .join("")}</tbody></table>`
@@ -1570,12 +1675,6 @@
     const heldList = Array.isArray(heldRuns) ? heldRuns : [];
     const activeList = Array.isArray(activeRuns) ? activeRuns : [];
     const recentList = Array.isArray(recentRuns) ? recentRuns : [];
-    if (!heldList.length) {
-      card.classList.add("hidden");
-      listEl.innerHTML = "";
-      return;
-    }
-
     const ordered = [];
     const seen = new Set();
     [...heldList, ...activeList, ...recentList].forEach((r) => {
@@ -1584,22 +1683,29 @@
         ordered.push(r);
       }
     });
+    if (!ordered.length) {
+      card.classList.add("hidden");
+      listEl.innerHTML = "";
+      return;
+    }
     const topRows = ordered.slice(0, 6);
     if (badgeEl) {
-      badgeEl.textContent = `${heldList.length} held · ${topRows.length} shown`;
+      badgeEl.textContent = heldList.length
+        ? `${heldList.length} held · ${topRows.length} shown`
+        : `${topRows.length} recent`;
     }
     listEl.innerHTML =
-      `<table class="data-table"><thead><tr><th>Supplier</th><th>Input File</th><th>Started</th><th>Status</th><th>Verdict</th><th>Action</th></tr></thead><tbody>` +
+      `<table class="data-table mobile-stack-table"><thead><tr><th>Supplier</th><th>Input File</th><th>Started</th><th>Status</th><th>Verdict</th><th>Action</th></tr></thead><tbody>` +
       topRows
         .map((r) => {
           const vCls = r.verdict === "PASS" ? "badge-pass" : r.verdict === "BLOCK" ? "badge-err" : "badge-warn";
           return (
-            `<tr><td><strong>${esc(friendlySupplier(r.supplier_id))}</strong></td>` +
-            `<td><code>${esc(r.input_filename || r.run_id)}</code></td>` +
-            `<td class="num-cell">${esc(formatShortTime(r.started_at))}</td>` +
-            `<td>${esc(r.status || "—")}</td>` +
-            `<td><span class="${vCls}">${esc(r.verdict || "PENDING")}</span></td>` +
-            `<td><button type="button" class="btn-ghost-sm" data-open-run="${esc(r.run_id)}">Resume</button></td></tr>`
+            `<tr><td data-label="Supplier"><strong>${esc(friendlySupplier(r.supplier_id))}</strong></td>` +
+            `<td data-label="Input File"><code>${esc(r.input_filename || r.run_id)}</code></td>` +
+            `<td data-label="Started" class="num-cell">${esc(formatShortTime(r.started_at))}</td>` +
+            `<td data-label="Status">${esc(r.status || "—")}</td>` +
+            `<td data-label="Verdict"><span class="${vCls}">${esc(r.verdict || "PENDING")}</span></td>` +
+            `<td data-label="Action"><button type="button" class="btn-ghost-sm" data-open-run="${esc(r.run_id)}">Resume</button></td></tr>`
           );
         })
         .join("") +
@@ -1831,6 +1937,11 @@
     else resetActiveRunContext();
   });
 
+  $("#intake-operator-name")?.addEventListener("input", (e) => {
+    setFieldError("#intake-operator-name", "#intake-operator-err", "");
+    const v = e.target.value.trim();
+    if (v && !RESERVED_ACTORS.has(v.toLowerCase())) rememberOperator(v);
+  });
   $("#pub-approved-by")?.addEventListener("input", () => setFieldError("#pub-approved-by", "#pub-operator-err", ""));
   $("#pub-reason")?.addEventListener("input", () => setFieldError("#pub-reason", "#pub-reason-err", ""));
 
@@ -1880,6 +1991,11 @@
   $("#btn-pub-go-intake")?.addEventListener("click", () => setTab("upload"));
   $("#btn-pub-go-inspector")?.addEventListener("click", () => setTab("inspector"));
   $("#btn-pub-review-inspector")?.addEventListener("click", () => setTab("inspector"));
+  $("#btn-pub-copy-email")?.addEventListener("click", async () => {
+    await copyOneEmail();
+    const copyText = $("#copy-status")?.textContent || "Copied!";
+    setStatus("#publish-status", copyText);
+  });
   $("#btn-hero-to-publish")?.addEventListener("click", () => setTab("publish"));
   $("#btn-hero-to-hold")?.addEventListener("click", () => setTab("publish"));
   $("#btn-lineage-back")?.addEventListener("click", () => {
@@ -1965,9 +2081,10 @@
     const openDialog = document.querySelector("dialog[open]");
     if (e.key === "Escape") {
       if (openDialog) {
-        e.preventDefault();
-        if (openDialog.id === "lineage-dialog") closeLineageDrawer({ restoreFocus: true });
-        else openDialog.close();
+        if (openDialog.id === "lineage-dialog") {
+          e.preventDefault();
+          closeLineageDrawer({ restoreFocus: true });
+        }
         return;
       }
       if (isShortcutsPopoverOpen()) {
@@ -2041,15 +2158,17 @@
     setTab("upload", { updateHash: !initialHash });
   }
 
-  loadTokensAndHealth().then(() => {
-    const urlRun = new URLSearchParams(window.location.search).get("run");
-    let savedRun = null;
-    try {
-      savedRun = sessionStorage.getItem(SESSION_RUN_KEY);
-    } catch (_) {}
-    const bootRunId = urlRun || savedRun;
-    if (bootRunId) {
-      selectRun(bootRunId);
-    }
-  });
+  const urlRun = new URLSearchParams(window.location.search).get("run");
+  let savedRun = null;
+  try {
+    savedRun = sessionStorage.getItem(SESSION_RUN_KEY);
+  } catch (_) {}
+  const bootRunId = urlRun || savedRun;
+
+  if (bootRunId) {
+    setRunLoadingState(true, bootRunId);
+    Promise.allSettled([loadTokensAndHealth(), selectRun(bootRunId)]);
+  } else {
+    loadTokensAndHealth();
+  }
 })();

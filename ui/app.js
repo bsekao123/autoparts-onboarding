@@ -24,11 +24,11 @@
   };
 
   const CONNECTOR_LABELS = {
-    conn_class_a_nexpart: "Class A · Nexpart XML",
-    conn_class_b_erp: "Class B · Major ERP",
-    conn_class_c_rest_api: "Class C · Custom REST API",
-    conn_class_d_legacy_flat: "Class D · Legacy Flat File",
-    conn_class_e_spreadsheet: "Class E · Independent Spreadsheet",
+    conn_class_a_nexpart: "Class A, Nexpart XML",
+    conn_class_b_erp: "Class B, Major ERP",
+    conn_class_c_rest_api: "Class C, Custom REST API",
+    conn_class_d_legacy_flat: "Class D, Legacy Flat File",
+    conn_class_e_spreadsheet: "Class E, Independent Spreadsheet",
   };
 
   const STATUS_LABELS = {
@@ -43,11 +43,11 @@
   };
 
   const VERDICT_LABELS = {
-    PASS: "PASS",
-    WARN: "WARN",
-    WARN_APPROVED: "WARN (Approved)",
-    BLOCK: "BLOCK",
-    PENDING: "PENDING",
+    PASS: "Pass",
+    WARN: "Warn",
+    WARN_APPROVED: "Warn (Approved)",
+    BLOCK: "Blocked",
+    PENDING: "Pending",
   };
 
   const GATE_LABELS = {
@@ -521,14 +521,17 @@
   }
 
   function updateHeaderTelemetry() {
-    const mem = st.memHitRate != null ? `${(st.memHitRate * 100).toFixed(0)}%` : "—";
-    const llm = st.llmCalls != null ? String(st.llmCalls) : "—";
-    const btl = st.activeBottleneckId || "—";
+    const mem = st.memHitRate != null ? `${(st.memHitRate * 100).toFixed(0)}%` : "n/a";
+    const llm = st.llmCalls != null ? String(st.llmCalls) : "n/a";
+    const btl = st.activeBottleneckId || "None";
     const el = $("#header-telemetry");
     if (!el) return;
-    el.textContent = `Map Cache: ${mem} · AI Calls: ${llm} · Blocker: ${btl}`;
+    el.innerHTML =
+      `<span class="telemetry-seg"><span class="telemetry-seg-label">Map Cache</span> <strong class="telemetry-seg-val">${esc(mem)}</strong></span>` +
+      `<span class="telemetry-seg"><span class="telemetry-seg-label">AI Calls</span> <strong class="telemetry-seg-val">${esc(llm)}</strong></span>` +
+      `<span class="telemetry-seg"><span class="telemetry-seg-label">Blocker</span> <strong class="telemetry-seg-val">${esc(btl)}</strong></span>`;
     const desc = st.activeBottleneckDesc ? ` (${st.activeBottleneckDesc})` : "";
-    el.title = `Cohort Mapping Memory Hit Rate: ${mem} · AI Calls/Onboarding: ${llm} · Top Cohort Bottleneck: ${btl}${desc}. Click to view Bottlenecks.`;
+    el.title = `Cohort Mapping Memory Hit Rate: ${mem}, AI Calls per Onboarding: ${llm}, Top Cohort Bottleneck: ${btl}${desc}. Click to view Bottlenecks.`;
     el.setAttribute("aria-label", `Cohort mapping cache ${mem}, AI calls ${llm}, top blocker ${btl}${desc}. Open Ops Telemetry.`);
   }
 
@@ -1307,12 +1310,13 @@
             )}" data-run-id="${esc(runId)}">${esc(r.sku)}</button>`
           : "—";
         const sevCls = r.severity === "CRITICAL" ? "badge-err" : "badge-warn";
+        const sevText = r.severity === "CRITICAL" ? "Critical" : "Warning";
         return (
           `<tr><td data-label="Gate">${esc(humanGate(r.gate))}</td>` +
           `<td data-label="Line" class="num-cell line-cell">${esc(lineText)}</td>` +
           `<td data-label="SKU">${skuCell}</td>` +
           `<td data-label="Check ID"><code>${esc(r.check_id)}</code></td>` +
-          `<td data-label="Severity"><span class="${sevCls}">${esc(r.severity)}</span></td>` +
+          `<td data-label="Severity"><span class="${sevCls}">${esc(sevText)}</span></td>` +
           `<td data-label="Category">${esc(humanCategory(r.category))}</td>` +
           `<td data-label="Message">${esc(r.message)}</td>` +
           `<td data-label="Count / Cap" class="num-cell">${esc(r.total_failure_count)}${
@@ -1342,7 +1346,7 @@
     const isPublished = status === "PUBLISHED";
     const isBlocked = verdict === "BLOCK";
 
-    const badgeText = isRolledBack ? "ROLLED BACK" : isFailed ? "FAILED" : verdict;
+    const badgeText = isRolledBack ? "Rolled Back" : isFailed ? "Failed" : humanVerdict(verdict);
     const badgeTone =
       isFailed || isBlocked ? "is-block" : isRolledBack ? "is-warn" : verdict === "PASS" ? "is-pass" : "is-warn";
     const heroTone =
@@ -1365,14 +1369,17 @@
         : isPublished
         ? `Published Live (${supLabel})`
         : isBlocked
-        ? `Blocked from Publish — ${totalCrit} critical defect${totalCrit === 1 ? "" : "s"} found`
+        ? `Blocked from Publish: ${totalCrit} critical defect${totalCrit === 1 ? "" : "s"} found`
         : status === "AWAITING_MAPPING_CONFIRMATION"
         ? `Mapping Confirmation Required (${supLabel})`
         : verdict === "PASS"
         ? `Ready for Two-Key Publish (${supLabel})`
         : `Review Warnings Before Publish (${supLabel})`;
-      $("#verdict-hero-meta").textContent =
-        `Status: ${humanStatus(status)} · Critical: ${totalCrit} · Warnings: ${totalWarn} · ACES Fitment: ${acesPct}%`;
+      $("#verdict-hero-meta").innerHTML =
+        `<span class="verdict-meta-item">Status: ${esc(humanStatus(status))}</span>` +
+        `<span class="verdict-meta-item">Critical: ${esc(totalCrit)}</span>` +
+        `<span class="verdict-meta-item">Warnings: ${esc(totalWarn)}</span>` +
+        `<span class="verdict-meta-item">ACES Fitment: ${esc(acesPct)}%</span>`;
       $("#btn-hero-copy-email")?.classList.toggle("hidden", !st.runId);
       $("#btn-hero-to-publish")?.classList.toggle(
         "hidden",
@@ -1392,9 +1399,9 @@
       pb.textContent = badgeText;
       pb.className = `verdict-badge ${badgeTone}`;
       $("#pub-sum-supplier").textContent = `${supLabel} (${friendlyConnector(run.connector_id)})`;
-      $("#pub-sum-run-sha").textContent = `${humanStatus(status)} · ${(run.input_sha256 || "—").slice(0, 12)}`;
+      $("#pub-sum-run-sha").innerHTML = `${esc(humanStatus(status))}, <code class="mono-val">${esc((run.input_sha256 || "n/a").slice(0, 12))}</code>`;
       $("#pub-sum-defects").textContent = `${totalCrit} critical / ${totalWarn} warning${totalWarn === 1 ? "" : "s"}`;
-      $("#pub-sum-fitment").textContent = `ACES ${acesPct}% · PIES ${piesPct}%`;
+      $("#pub-sum-fitment").textContent = `ACES ${acesPct}%, PIES ${piesPct}%`;
       $("#pub-sum-skus").textContent = `${totalSkus} staged / ${quarantinedCount} quarantined`;
       $("#pub-sum-spc").textContent = spcCount ? `${spcCount} anomaly badge${spcCount === 1 ? "" : "s"}` : "None";
 
@@ -2238,21 +2245,21 @@
       renderOpsQueueRuns();
 
       kv($("#ops-bottlenecks-box"), [
-        ["Top Active Bottleneck", topBtl ? `${b.active_bottleneck_id} — ${topBtl.clock_owner}` : b.active_bottleneck_id || "None"],
+        ["Top Active Bottleneck", topBtl ? `${b.active_bottleneck_id} (${topBtl.clock_owner})` : b.active_bottleneck_id || "None"],
       ]);
 
       const btlTableEl = $("#ops-bottlenecks-table");
       if (btlTableEl) {
         const ranked = b.ranked_bottlenecks || [];
         btlTableEl.innerHTML = ranked.length
-          ? `<table class="data-table"><thead><tr><th>ID</th><th>Bottleneck</th><th>Clock</th><th>Vol</th><th>Wait (h)</th><th>Score</th></tr></thead><tbody>${ranked
+          ? `<table class="data-table mobile-stack-table"><thead><tr><th>ID</th><th>Bottleneck</th><th>Clock</th><th>Vol</th><th>Wait (h)</th><th>Score</th></tr></thead><tbody>${ranked
               .map(
                 (r) =>
-                  `<tr><td><code>${esc(r.bottleneck_id)}</code></td><td>${esc(r.description || "—")}</td><td>${esc(
+                  `<tr><td data-label="ID"><code>${esc(r.bottleneck_id)}</code></td><td data-label="Bottleneck">${esc(r.description || "n/a")}</td><td data-label="Clock">${esc(
                     r.clock_owner
-                  )}</td><td class="num-cell">${esc(r.volume)}</td><td class="num-cell">${esc(
+                  )}</td><td data-label="Vol" class="num-cell">${esc(r.volume)}</td><td data-label="Wait (h)" class="num-cell">${esc(
                     r.wait_hours
-                  )}</td><td class="num-cell">${esc(r.score)}</td></tr>`
+                  )}</td><td data-label="Score" class="num-cell">${esc(r.score)}</td></tr>`
               )
               .join("")}</tbody></table>`
           : '<span class="muted">No cohort bottlenecks ranked.</span>';
@@ -2344,7 +2351,7 @@
             const suffixHtml = suffix ? `<span class="run-suffix-tag" title="${esc(r.run_id)}">${esc(suffix)}</span>` : "";
             return (
               `<tr><td data-label="Supplier"><strong>${esc(friendlySupplier(r.supplier_id))}</strong></td>` +
-              `<td data-label="Input File" title="${esc(r.run_id)}"><code>${esc(r.input_filename || r.run_id)}</code>${suffixHtml}</td>` +
+              `<td data-label="Input File" title="${esc(r.run_id)}"><span class="file-cell-val"><code>${esc(r.input_filename || r.run_id)}</code>${suffixHtml}</span></td>` +
               `<td data-label="Started" class="num-cell">${esc(formatShortTime(r.started_at))}</td>` +
               `<td data-label="Status">${esc(humanStatus(r.status))}</td>` +
               `<td data-label="Verdict"><span class="${vCls}">${esc(humanVerdict(r.verdict))}</span></td>` +
@@ -2386,7 +2393,7 @@
     const topRows = ordered.slice(0, 6);
     if (badgeEl) {
       badgeEl.textContent = heldList.length
-        ? `${heldList.length} held · ${topRows.length} newest shown`
+        ? `${heldList.length} held (${topRows.length} newest shown)`
         : `${topRows.length} recent`;
     }
     listEl.innerHTML =
@@ -2399,7 +2406,7 @@
           const actionLabel = TERMINAL_NO_PUBLISH.has(String(r.status || "").toUpperCase()) ? "Inspect" : "Resume";
           return (
             `<tr><td data-label="Supplier"><strong>${esc(friendlySupplier(r.supplier_id))}</strong></td>` +
-            `<td data-label="Input File" title="${esc(r.run_id)}"><code>${esc(r.input_filename || r.run_id)}</code>${suffixHtml}</td>` +
+            `<td data-label="Input File" title="${esc(r.run_id)}"><span class="file-cell-val"><code>${esc(r.input_filename || r.run_id)}</code>${suffixHtml}</span></td>` +
             `<td data-label="Started" class="num-cell">${esc(formatShortTime(r.started_at))}</td>` +
             `<td data-label="Status">${esc(humanStatus(r.status || "—"))}</td>` +
             `<td data-label="Verdict"><span class="${vCls}">${esc(humanVerdict(r.verdict))}</span></td>` +

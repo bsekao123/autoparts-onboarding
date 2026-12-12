@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="AutoParts.com operator workbench for supplier catalog intake, Gate 1/2 schema and ACES/PIES fitment checks, one-email diagnostics, and two-key publish receipts.">
   <title>AutoParts.com Supplier Onboarding Workbench</title>
   <link rel="icon" type="image/svg+xml" href="./assets/autoparts-logo.svg">
   <link rel="stylesheet" href="./styles.css">
@@ -11,38 +12,43 @@
   <a href="#main-content" class="skip-link">Skip to main content</a>
 
   <header class="topbar">
-    <div class="brand-wrap">
-      <img id="brand-logo" src="./assets/autoparts-logo.svg" alt="AutoParts.com">
-      <h1 class="brand-title">Supplier Onboarding Workbench</h1>
+    <div class="topbar-inner">
+      <div class="brand-wrap">
+        <img id="brand-logo" src="./assets/autoparts-logo.svg" alt="AutoParts.com" width="180" height="23">
+        <span class="brand-divider" aria-hidden="true"></span>
+        <h1 class="brand-title">Supplier Onboarding Workbench</h1>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="Workbench Views">
+        <button id="tab-btn-upload" type="button" role="tab" aria-selected="true" aria-controls="tab-upload" tabindex="0" class="tab-btn active" data-tab="upload">Intake &amp; Preflight</button>
+        <button id="tab-btn-inspector" type="button" role="tab" aria-selected="false" aria-controls="tab-inspector" tabindex="-1" class="tab-btn" data-tab="inspector">Gate 1/2 &amp; SPC</button>
+        <button id="tab-btn-publish" type="button" role="tab" aria-selected="false" aria-controls="tab-publish" tabindex="-1" class="tab-btn" data-tab="publish">Publish &amp; Receipt</button>
+        <button id="tab-btn-ops" type="button" role="tab" aria-selected="false" aria-controls="tab-ops" tabindex="-1" class="tab-btn" data-tab="ops">Ops Telemetry</button>
+      </nav>
+      <div id="health-pill" class="pill pill-muted" role="status" aria-live="polite" title="Checking API connectivity">API: Checking</div>
     </div>
-    <nav class="tabs" role="tablist" aria-label="Workbench Views">
-      <button id="tab-btn-upload" type="button" role="tab" aria-selected="true" aria-controls="tab-upload" tabindex="0" class="tab-btn active" data-tab="upload">Intake &amp; Preflight</button>
-      <button id="tab-btn-inspector" type="button" role="tab" aria-selected="false" aria-controls="tab-inspector" tabindex="-1" class="tab-btn" data-tab="inspector">Gate 1/2 &amp; SPC</button>
-      <button id="tab-btn-publish" type="button" role="tab" aria-selected="false" aria-controls="tab-publish" tabindex="-1" class="tab-btn" data-tab="publish">Publish &amp; Receipt</button>
-      <button id="tab-btn-ops" type="button" role="tab" aria-selected="false" aria-controls="tab-ops" tabindex="-1" class="tab-btn" data-tab="ops">Ops Telemetry</button>
-    </nav>
-    <div id="health-pill" class="pill pill-muted" role="status" aria-live="polite" title="Checking API connectivity">API: Checking</div>
   </header>
 
   <div class="stepper-bar" aria-label="Active Run Pipeline Status">
-    <ol id="sse-stage-list" class="stage-list">
-      <li data-stage="intake"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>1. Intake</span><span class="sr-only"> (Pending)</span></li>
-      <li data-stage="map"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>2. Map</span><span class="sr-only"> (Pending)</span></li>
-      <li data-stage="gate1"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>3. Gate 1</span><span class="sr-only"> (Pending)</span></li>
-      <li data-stage="normalise"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>4. Normalise</span><span class="sr-only"> (Pending)</span></li>
-      <li data-stage="gate2"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>5. Gate 2</span><span class="sr-only"> (Pending)</span></li>
-      <li data-stage="publish"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>6. Publish</span><span class="sr-only"> (Pending)</span></li>
-    </ol>
-    <span id="mobile-stage-summary" class="mobile-stage-summary" role="status" aria-live="polite">No active run</span>
-    <div class="summary-strip">
-      <div class="run-switcher-wrap">
-        <label for="run-switcher" class="sr-only">Switch Active Onboarding Run</label>
-        <select id="run-switcher" class="run-switcher" aria-label="Switch Active Onboarding Run">
-          <option value="">No active run</option>
-        </select>
+    <div class="stepper-inner">
+      <ol id="sse-stage-list" class="stage-list">
+        <li data-stage="intake"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>1. Intake</span><span class="sr-only"> (Pending)</span></li>
+        <li data-stage="map"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>2. Map</span><span class="sr-only"> (Pending)</span></li>
+        <li data-stage="gate1"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>3. Gate 1</span><span class="sr-only"> (Pending)</span></li>
+        <li data-stage="normalise"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>4. Normalise</span><span class="sr-only"> (Pending)</span></li>
+        <li data-stage="gate2"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>5. Gate 2</span><span class="sr-only"> (Pending)</span></li>
+        <li data-stage="publish"><svg class="stage-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/></svg><span>6. Publish</span><span class="sr-only"> (Pending)</span></li>
+      </ol>
+      <span id="mobile-stage-summary" class="mobile-stage-summary" role="status" aria-live="polite">No active run</span>
+      <div class="summary-strip">
+        <div class="run-switcher-wrap">
+          <label for="run-switcher" class="sr-only">Switch Active Onboarding Run</label>
+          <select id="run-switcher" class="run-switcher" aria-label="Switch Active Onboarding Run">
+            <option value="">No active run</option>
+          </select>
+        </div>
+        <span id="run-summary" class="run-meta" role="status" aria-live="polite">No active run</span>
+        <button id="header-telemetry" type="button" class="run-meta telemetry-pill telemetry-btn" aria-label="View cohort bottlenecks and telemetry"><span class="telemetry-seg"><span class="telemetry-seg-label">Map Cache</span> <strong class="telemetry-seg-val">n/a</strong></span><span class="telemetry-seg"><span class="telemetry-seg-label">AI Calls</span> <strong class="telemetry-seg-val">n/a</strong></span><span class="telemetry-seg"><span class="telemetry-seg-label">Blocker</span> <strong class="telemetry-seg-val">None</strong></span></button>
       </div>
-      <span id="run-summary" class="run-meta" role="status" aria-live="polite">No active run</span>
-      <button id="header-telemetry" type="button" class="run-meta telemetry-pill telemetry-btn" aria-label="View cohort bottlenecks and telemetry">Map Cache: — · AI Calls: — · Blocker: —</button>
     </div>
   </div>
 
@@ -73,7 +79,7 @@
             </div>
             <div class="field-group">
               <label for="intake-operator-name">Operator Name <span class="req-tag">(required)</span></label>
-              <input id="intake-operator-name" type="text" value="" required autocomplete="username" placeholder="e.g. jane.doe" aria-describedby="intake-operator-err">
+              <input id="intake-operator-name" type="text" value="" required autocomplete="username" placeholder="e.g. a.rivera" aria-describedby="intake-operator-err">
               <span id="intake-operator-err" class="field-error" role="alert"></span>
             </div>
           </div>
@@ -131,7 +137,7 @@
 
         <article class="card card-secondary">
           <h2>Zero-Upload Client-Side Preflight</h2>
-          <p class="card-subtitle"><strong>Local browser preview only — zero files uploaded.</strong> Inspect file size (&le;50 MB), UTF-8 BOM, Excel workbook vs. XML vs. delimited headers in browser memory before submitting.</p>
+          <p class="card-subtitle"><strong>Local browser preview only (zero files uploaded).</strong> Inspect file size (&le;50 MB), UTF-8 BOM, Excel workbook vs. XML vs. delimited headers in browser memory before submitting.</p>
           <label for="preflight-input">Select local file to inspect</label>
           <input id="preflight-input" type="file" accept=".csv,.tsv,.xml,.json,.txt,.xlsx" class="file-input-block">
           <div id="preflight-summary" class="kv-list preflight-summary hidden"></div>
@@ -141,12 +147,12 @@
           <p id="preflight-empty-note" class="field-hint">Select a local file above for instant in-browser size, BOM, and header inspection.</p>
           <details id="preflight-raw-details" class="raw-json-details">
             <summary>Raw Preflight JSON</summary>
-            <pre id="preflight-out" class="code-box">Local browser preview only — zero files uploaded. Select a local file for instant client-side preflight...</pre>
+            <pre id="preflight-out" class="code-box">Local browser preview only (zero files uploaded). Select a local file for instant client-side preflight…</pre>
           </details>
         </article>
       </div>
 
-      <article id="intake-recent-runs-card" class="card hidden" aria-label="Recent and Held Onboarding Runs">
+      <article id="intake-recent-runs-card" class="ledger-band hidden" aria-label="Recent and Held Onboarding Runs">
         <div class="card-header-bar">
           <div>
             <h2>Recent &amp; Held Runs</h2>
@@ -164,7 +170,7 @@
     <section id="tab-inspector" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-inspector" data-view="inspector">
       <div id="inspector-loading-state" class="empty-run-banner hidden" role="status" aria-live="polite">
         <div>
-          <strong id="inspector-loading-title">Loading onboarding run...</strong>
+          <strong id="inspector-loading-title">Loading onboarding run…</strong>
           <p class="empty-run-copy">Fetching Gate 1/2 findings, ACES/PIES fitment coverage, and Forensic Audit Receipt.</p>
         </div>
       </div>
@@ -183,10 +189,10 @@
 
       <div id="inspector-verdict-hero" class="verdict-hero hidden" role="region" aria-label="Run Verdict Summary">
         <div class="verdict-hero-main">
-          <span id="verdict-hero-badge" class="verdict-badge">PENDING</span>
-          <div>
-            <h2 id="verdict-hero-title" class="verdict-hero-title">Evaluating Run...</h2>
-            <p id="verdict-hero-meta" class="verdict-hero-meta"></p>
+          <span id="verdict-hero-badge" class="verdict-badge" role="status">Pending</span>
+          <div class="verdict-hero-copy">
+            <h2 id="verdict-hero-title" class="verdict-hero-title">Evaluating Run…</h2>
+            <div id="verdict-hero-meta" class="verdict-hero-meta"></div>
           </div>
         </div>
         <div class="verdict-hero-actions">
@@ -202,7 +208,7 @@
         <div class="row-inline">
           <div class="field-group map-actor-field">
             <label for="map-approved-by">Operator Name <span class="req-tag">(required)</span></label>
-            <input id="map-approved-by" type="text" value="" autocomplete="username" placeholder="e.g. jane.doe" aria-describedby="map-operator-err">
+            <input id="map-approved-by" type="text" value="" autocomplete="username" placeholder="e.g. a.rivera" aria-describedby="map-operator-err">
             <span id="map-operator-err" class="field-error" role="alert"></span>
           </div>
           <button id="btn-confirm-maps" type="button" class="btn-primary">Confirm Mappings</button>
@@ -224,8 +230,8 @@
         </div>
       </div>
 
-      <div class="grid-2 inspector-diag-grid">
-        <article class="card">
+      <div class="diag-band inspector-diag-grid">
+        <article class="diag-pane">
           <div class="title-with-help">
             <h2>ACES / PIES Fitment Coverage</h2>
             <details class="help-disclosure">
@@ -239,23 +245,23 @@
           <div class="meter-row">
             <span id="aces-label">ACES Fitment</span>
             <progress id="aces-meter" max="100" value="0" aria-labelledby="aces-label"></progress>
-            <strong id="aces-pct" class="num-cell">—</strong>
+            <strong id="aces-pct" class="num-cell">n/a</strong>
           </div>
           <div class="meter-row">
             <span id="pies-label">PIES Completeness</span>
             <progress id="pies-meter" max="100" value="0" aria-labelledby="pies-label"></progress>
-            <strong id="pies-pct" class="num-cell">—</strong>
+            <strong id="pies-pct" class="num-cell">n/a</strong>
           </div>
           <div id="gate2-callout" class="callout">Start or select a run to inspect ACES/PIES fitment coverage.</div>
         </article>
 
-        <article class="card">
+        <article class="diag-pane">
           <div class="title-with-help">
             <h2>SPC Anomaly Badges</h2>
             <details class="help-disclosure">
               <summary aria-label="About Statistical Process Control anomalies">?</summary>
               <div class="help-disclosure-body">
-                <strong>Statistical Process Control (SPC)</strong> flags feed-wide anomalies—such as &ge;10&times; median price spikes, stock cliffs to zero, or constant-quantity traps—separately from hard schema errors.
+                <strong>Statistical Process Control (SPC)</strong> flags feed-wide anomalies (such as &ge;10&times; median price spikes, stock cliffs to zero, or constant-quantity traps) separately from hard schema errors.
               </div>
             </details>
           </div>
@@ -296,7 +302,7 @@
         </details>
       </article>
 
-      <article class="card">
+      <article class="ledger-band">
         <div class="card-header-bar">
           <div>
             <h2>Gate 1 &amp; Gate 2 Line-Level Findings</h2>
@@ -337,7 +343,7 @@
           </div>
           <div class="filter-group filter-search">
             <label for="findings-search" class="sr-only">Search findings by SKU, check ID, or message</label>
-            <input id="findings-search" type="search" placeholder="Search SKU, check ID, or message...">
+            <input id="findings-search" type="search" placeholder="Search SKU, check ID, or message…">
           </div>
           <button id="btn-reset-filters" type="button" class="btn-ghost-sm">Reset</button>
         </div>
@@ -381,11 +387,13 @@
             <span>Use friendly supplier name in outbound copy (hides raw internal supplier ID)</span>
           </label>
         </div>
-        <div id="one-email-header" class="one-email-header hidden">
-          <span class="one-email-subject-label">Subject</span>
-          <strong id="one-email-subject" class="one-email-subject-value"></strong>
+        <div class="one-email-frame">
+          <div id="one-email-header" class="one-email-header hidden">
+            <span class="one-email-subject-label">Subject</span>
+            <strong id="one-email-subject" class="one-email-subject-value"></strong>
+          </div>
+          <pre id="one-email-box" class="one-email-preview">Run Gate 1 &amp; Gate 2 to generate diagnostic…</pre>
         </div>
-        <pre id="one-email-box" class="one-email-preview">Run Gate 1 &amp; Gate 2 to generate diagnostic...</pre>
       </article>
       </div>
     </section>
@@ -393,7 +401,7 @@
     <section id="tab-publish" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-publish" data-view="publish">
       <div id="publish-loading-state" class="empty-run-banner hidden" role="status" aria-live="polite">
         <div>
-          <strong id="publish-loading-title">Loading run verification summary...</strong>
+          <strong id="publish-loading-title">Loading run verification summary…</strong>
           <p class="empty-run-copy">Fetching gate verdicts, staged SKU counts, and Forensic Audit Receipt.</p>
         </div>
       </div>
@@ -417,7 +425,7 @@
             <p class="card-subtitle">Confirm supplier scope, gate verdict, and ACES/PIES fitment coverage before signing a live publish or hold decision.</p>
           </div>
           <div class="actions-inline">
-            <span id="pub-sum-verdict-badge" class="verdict-badge">PENDING</span>
+            <span id="pub-sum-verdict-badge" class="verdict-badge" role="status">Pending</span>
             <button id="btn-pub-copy-email" type="button" class="btn-secondary hidden">Copy One-Email Diagnostic</button>
             <button id="btn-pub-review-inspector" type="button" class="btn-secondary">Inspect Gate Findings</button>
           </div>
@@ -425,27 +433,27 @@
         <div class="summary-metrics-grid">
           <div class="summary-tile">
             <span class="summary-tile-label">Supplier &amp; Connector</span>
-            <strong id="pub-sum-supplier" class="summary-tile-val">—</strong>
+            <strong id="pub-sum-supplier" class="summary-tile-val">n/a</strong>
           </div>
           <div class="summary-tile">
             <span class="summary-tile-label">Run Status &amp; Input SHA-256</span>
-            <strong id="pub-sum-run-sha" class="summary-tile-val mono-val">—</strong>
+            <strong id="pub-sum-run-sha" class="summary-tile-val">n/a</strong>
           </div>
           <div class="summary-tile">
             <span class="summary-tile-label">Gate 1 / Gate 2 Issues</span>
-            <strong id="pub-sum-defects" class="summary-tile-val num-cell">—</strong>
+            <strong id="pub-sum-defects" class="summary-tile-val num-cell">n/a</strong>
           </div>
           <div class="summary-tile">
             <span class="summary-tile-label">ACES Fitment / PIES</span>
-            <strong id="pub-sum-fitment" class="summary-tile-val num-cell">—</strong>
+            <strong id="pub-sum-fitment" class="summary-tile-val num-cell">n/a</strong>
           </div>
           <div class="summary-tile">
             <span class="summary-tile-label">Staged / Quarantined SKUs</span>
-            <strong id="pub-sum-skus" class="summary-tile-val num-cell">—</strong>
+            <strong id="pub-sum-skus" class="summary-tile-val num-cell">n/a</strong>
           </div>
           <div class="summary-tile">
             <span class="summary-tile-label">SPC Anomalies</span>
-            <strong id="pub-sum-spc" class="summary-tile-val num-cell">—</strong>
+            <strong id="pub-sum-spc" class="summary-tile-val num-cell">n/a</strong>
           </div>
         </div>
         <div id="publish-gate-note" class="callout hidden"></div>
@@ -468,7 +476,7 @@
           <p class="card-subtitle">Live catalog promotion requires both a passing gate verdict and an identified human operator.</p>
           <div class="field-group">
             <label for="pub-approved-by">Operator Name</label>
-            <input id="pub-approved-by" type="text" value="" autocomplete="username" placeholder="Enter your name or handle (e.g. jane.doe)" aria-describedby="pub-operator-hint pub-operator-err">
+            <input id="pub-approved-by" type="text" value="" autocomplete="username" placeholder="Enter your name or handle (e.g. a.rivera)" aria-describedby="pub-operator-hint pub-operator-err">
             <span id="pub-operator-hint" class="field-hint">Recorded in the Forensic Audit Receipt (cannot be &ldquo;system&rdquo; or &ldquo;operator&rdquo;).</span>
             <span id="pub-operator-err" class="field-error" role="alert"></span>
           </div>
@@ -492,7 +500,7 @@
           <div id="publish-status" class="status-box" role="status" aria-live="polite"></div>
         </article>
 
-        <article class="card">
+        <article class="card card-secondary">
           <h2>Forensic Audit Receipt</h2>
           <p class="card-subtitle">Immutable SHA-256 chain recording operator sign-off, input hash, config version, and snapshot rollback status.</p>
           <div id="receipt-summary" class="kv-list receipt-summary hidden"></div>
@@ -544,13 +552,13 @@
             </div>
             <div class="filter-group filter-search">
               <label for="ops-queue-search" class="sr-only">Search queue by supplier, filename, or run ID</label>
-              <input id="ops-queue-search" type="search" placeholder="Filter queue by supplier, filename, or run ID...">
+              <input id="ops-queue-search" type="search" placeholder="Filter queue by supplier, filename, or run ID…">
             </div>
           </div>
           <div id="ops-queue-runs" class="ops-queue-wrap table-scroll"></div>
         </article>
 
-        <article id="ops-bottlenecks-card" class="card">
+        <article id="ops-bottlenecks-card" class="ledger-band">
           <h3>Cohort Bottlenecks</h3>
           <p class="card-subtitle">Ranked by onboarding volume &times; wait hours across supplier, operator, engineering, and approval clocks.</p>
           <div id="ops-bottlenecks-box" class="kv-list"></div>
@@ -565,13 +573,13 @@
             <details class="help-disclosure">
               <summary aria-label="About Goodhart Anti-Gaming Guards">?</summary>
               <div class="help-disclosure-body">
-                <strong>Goodhart Guards</strong> enforce hard safety invariants preventing metric gaming—such as padding generic vehicle fitment, waiving critical gate blocks, or leaking raw feeds to LLMs.
+                <strong>Goodhart Guards</strong> enforce hard safety invariants preventing metric gaming (such as padding generic vehicle fitment, waiving critical gate blocks, or leaking raw feeds to LLMs).
               </div>
             </details>
           </div>
           <div id="ops-metrics-box" class="kv-list"></div>
           <div id="ops-goodhart-box" class="goodhart-box">
-            <span class="muted">Loading Goodhart Guards...</span>
+            <span class="muted">Loading Goodhart Guards…</span>
           </div>
         </article>
 
@@ -611,7 +619,7 @@
               <h3>End-to-End SKU Lineage Lookup</h3>
               <p class="card-subtitle">Trace any staged SKU from its uploaded source file and line number through Gate 1, Normalise, Gate 2 ACES/PIES fitment, and Publish Snapshot.</p>
             </div>
-            <button id="btn-lineage-back" type="button" class="btn-ghost-sm hidden">&larr; Back to Findings</button>
+            <button id="btn-lineage-back" type="button" class="btn-ghost-sm hidden">Back to Findings</button>
           </div>
           <div class="lineage-form-row">
             <label for="explain-supplier">Supplier
@@ -674,7 +682,7 @@
         <button id="btn-shortcuts-close" type="button" class="btn-secondary" aria-label="Close keyboard shortcuts">Close</button>
       </div>
       <dl class="shortcuts-list">
-        <div><dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Switch top-level tabs</dd></div>
+        <div><dt><kbd>1</kbd> to <kbd>4</kbd></dt><dd>Switch top-level tabs</dd></div>
         <div><dt><kbd>/</kbd></dt><dd>Focus Findings search or SKU lookup</dd></div>
         <div><dt><kbd>Esc</kbd></dt><dd>Close dialog or clear Findings filters</dd></div>
         <div><dt><kbd>?</kbd></dt><dd>Toggle this keyboard shortcuts legend</dd></div>
@@ -686,7 +694,7 @@
     <form method="dialog" class="confirm-dialog-inner">
       <div class="confirm-dialog-header">
         <h2 id="confirm-dialog-title">Confirm Action</h2>
-        <span id="confirm-dialog-badge" class="verdict-badge">CONFIRM</span>
+        <span id="confirm-dialog-badge" class="verdict-badge" role="status">Confirm</span>
       </div>
       <p id="confirm-dialog-desc" class="confirm-dialog-desc"></p>
       <dl id="confirm-dialog-details" class="confirm-dialog-details"></dl>

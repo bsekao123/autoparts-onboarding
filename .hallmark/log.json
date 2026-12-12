@@ -1,0 +1,32 @@
+[
+ {
+  "mode": "redesign",
+  "depth": "full",
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "brand",
+  "axes": "light/grotesk-sans/chromatic-red",
+  "hero": "none",
+  "nav": "top chassis bar and compact pipeline rail",
+  "footer": "slim workbench bar with shortcuts dialog",
+  "imagery": "brand logo",
+  "photos": [],
+  "entry": "ui/index.html",
+  "fingerprint": "app-screen/brand/light/grotesk-sans/chromatic-red/Restrained",
+  "sections": [
+   "intake-preflight",
+   "recent-runs-ledger",
+   "verdict-banner",
+   "diagnostics-band",
+   "findings-ledger",
+   "one-email-frame",
+   "publish-summary",
+   "two-key-publish-receipt",
+   "ops-queue-bottlenecks"
+  ],
+  "signature": "6-stage pipeline rail and Gate 1/2 triage ledger",
+  "waived": [],
+  "prompt": "AutoParts.com Supplier Onboarding Workbench full app-screen redesign",
+  "date": "2026-12-12"
+ }
+]

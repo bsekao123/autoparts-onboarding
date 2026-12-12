@@ -1,0 +1,154 @@
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./assets/fonts/geist-latin-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./assets/fonts/geist-latin-600.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./assets/fonts/geist-latin-700.woff2") format("woff2");
+}
+
+:root {
+  /* 4px spacing scale */
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+  --space-4xl: 144px;
+
+  /* App-screen fixed modular scale (1.2 ratio, 3 weights: 400 / 600 / 700) */
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.2rem;
+  --text-xl: 1.44rem;
+  --text-2xl: 1.728rem;
+  --text-3xl: 2.074rem;
+  --text-display-s: 1.2rem;
+  --text-display: 1.2rem;
+  --text-section: 1.125rem;
+  --text-title: 0.9375rem;
+  --text-lead: 0.875rem;
+  --display-weight: 700;
+  --tracking-display: -0.015em;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms;
+  --dur-short: 200ms;
+  --dur-long: 320ms;
+
+  /* Layout & layers */
+  --container: 1360px;
+  --gutter: 24px;
+  --gap-columns: 24px;
+  --z-base: 1;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
+
+  /* AutoParts.com brand-derived OKLCH surface & ink ladder */
+  --color-paper: oklch(97.1% 0.006 248);
+  --color-paper-2: oklch(94.6% 0.008 248);
+  --color-paper-3: oklch(91.4% 0.011 248);
+  --color-surface: oklch(99.5% 0.002 248);
+  --color-surface-subtle: oklch(98.2% 0.004 248);
+  --color-surface-hover: oklch(93.8% 0.010 248);
+  --color-ink: oklch(22.9% 0.024 251);
+  --color-ink-2: oklch(36.0% 0.026 250);
+  --color-muted: oklch(48.3% 0.028 249);
+  --color-rule: oklch(88.2% 0.012 248);
+  --color-rule-strong: oklch(78.0% 0.018 249);
+  --color-input-border: oklch(54.0% 0.026 249);
+
+  /* Brand signal & interactive tokens */
+  --color-brand-signal: oklch(57.8% 0.218 28.5);
+  --color-accent: oklch(49.5% 0.196 28.5);
+  --color-accent-hover: oklch(43.5% 0.184 28.5);
+  --color-accent-active: oklch(38.0% 0.168 28.5);
+  --color-accent-ink: oklch(99.2% 0.004 28.5);
+  --color-focus: oklch(43.0% 0.105 246);
+  --color-link-hover: oklch(33.0% 0.095 246);
+
+  /* Dark chassis header & code surface tokens */
+  --color-on-dark: oklch(98.2% 0.004 248);
+  --color-on-dark-muted: oklch(78.0% 0.012 248);
+  --color-on-dark-rule: oklch(98.2% 0.004 248 / 0.24);
+  --color-on-dark-hover: oklch(98.2% 0.004 248 / 0.12);
+  --color-code-ink: oklch(91.5% 0.010 248);
+
+  /* Semantic operational states (OKLCH, AA contrast >= 4.5:1) */
+  --color-publish: oklch(45.5% 0.115 158);
+  --color-publish-hover: oklch(39.0% 0.105 158);
+  --color-publish-active: oklch(34.0% 0.095 158);
+  --color-success: oklch(50.0% 0.12 158);
+  --color-ok-surface: oklch(96.0% 0.018 158);
+  --color-ok-border: oklch(64.0% 0.120 158);
+  --color-ok-ink: oklch(33.5% 0.088 158);
+  --color-ok-track: oklch(91.0% 0.040 158);
+
+  --color-warn-surface: oklch(96.0% 0.032 84);
+  --color-warn-surface-hover: oklch(92.0% 0.048 84);
+  --color-warn-border: oklch(63.0% 0.135 68);
+  --color-warn-ink: oklch(35.5% 0.092 58);
+
+  --color-error: oklch(52.0% 0.19 27);
+  --color-err-surface: oklch(96.2% 0.022 26);
+  --color-err-border: oklch(55.5% 0.185 26);
+  --color-err-rule: oklch(86.0% 0.055 26);
+  --color-err-ink: oklch(38.5% 0.148 26);
+  --color-err-badge: oklch(93.5% 0.040 26);
+  --color-danger: oklch(46.5% 0.182 26);
+  --color-danger-hover: oklch(40.0% 0.165 26);
+  --color-danger-active: oklch(35.0% 0.148 26);
+
+  --color-info-surface: oklch(95.8% 0.018 248);
+  --color-disabled-bg: oklch(88.0% 0.012 248);
+  --color-disabled-ink: oklch(43.0% 0.022 249);
+  --color-progress-track: oklch(90.5% 0.012 248);
+  --color-progress-fill: oklch(56.0% 0.026 249);
+
+  /* Overlays & elevation */
+  --color-backdrop: oklch(20.0% 0.022 251 / 0.56);
+  --shadow-card: none;
+  --shadow-popover: 0 8px 20px oklch(22.9% 0.024 251 / 0.14);
+  --shadow-dialog: 0 16px 32px oklch(22.9% 0.024 251 / 0.24);
+
+  /* Typography */
+  --font-display: "Geist", "Geist Fallback", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-body: "Geist", "Geist Fallback", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-outlier: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+
+  /* Geometry */
+  --radius-sm: 4px;
+  --radius-input: 6px;
+  --radius-card: 8px;
+  --radius-dialog: 10px;
+  --radius-pill: 999px;
+  --rule-hair: 1px;
+}

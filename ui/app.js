@@ -134,6 +134,8 @@
     findingsSort: { key: "severity", dir: "asc" },
     knownRuns: [],
     connectors: [],
+    lastSyncedOperator: "",
+    oneEmailRaw: null,
     oneEmailLoaded: false,
     copyTimer: null,
     lineageContext: null,
@@ -316,15 +318,46 @@
 
   const RESERVED_ACTORS = new Set(["system", "operator"]);
 
-  function rememberOperator(name) {
-    if (!name || RESERVED_ACTORS.has(name.toLowerCase())) return;
+  function isValidOperator(name) {
+    const v = String(name || "").trim();
+    return Boolean(v && !RESERVED_ACTORS.has(v.toLowerCase()));
+  }
+
+  function updateStartRunHint() {
+    const hint = $("#start-run-hint");
+    if (!hint) return;
+    const hasFile = Boolean(st.upload);
+    const hasActor = isValidOperator($("#intake-operator-name")?.value || getSessionOperator());
+    if (hasFile && hasActor) {
+      hint.classList.add("hidden");
+      return;
+    }
+    hint.classList.remove("hidden");
+    if (!hasFile && !hasActor) {
+      hint.textContent = "Upload a supplier file and enter your operator name above to start a run.";
+    } else if (!hasFile) {
+      hint.textContent = "Upload a supplier file above to enable starting a run.";
+    } else {
+      hint.textContent = 'Enter your operator name above (cannot be "system" or "operator") to start this run.';
+    }
+  }
+
+  function rememberOperator(name, sourceSelector = null) {
+    const clean = String(name || "").trim();
+    if (!isValidOperator(clean)) return;
+    const prev = st.lastSyncedOperator || "";
+    st.lastSyncedOperator = clean;
     try {
-      sessionStorage.setItem(SESSION_OPERATOR_KEY, name);
+      sessionStorage.setItem(SESSION_OPERATOR_KEY, clean);
     } catch (_) {}
     ["#intake-operator-name", "#map-approved-by", "#pub-approved-by"].forEach((sel) => {
+      if (sel === sourceSelector) return;
       const inp = $(sel);
-      if (inp && !inp.value.trim()) inp.value = name;
+      if (!inp) return;
+      const cur = inp.value.trim();
+      if (!cur || cur === prev) inp.value = clean;
     });
+    updateStartRunHint();
   }
 
   function getSessionOperator() {
@@ -338,11 +371,12 @@
   function restoreSessionOperator() {
     const saved = getSessionOperator();
     if (saved) rememberOperator(saved);
+    else updateStartRunHint();
   }
 
   function validateOperator(inputSelector, statusSelector, fieldErrSelector = null) {
     const val = ($(inputSelector)?.value || "").trim();
-    if (!val || RESERVED_ACTORS.has(val.toLowerCase())) {
+    if (!isValidOperator(val)) {
       const msg = 'Enter your name or handle (cannot be blank, "system", or "operator").';
       if (fieldErrSelector) setFieldError(inputSelector, fieldErrSelector, msg);
       else setStatus(statusSelector, msg, true);
@@ -350,7 +384,7 @@
       return null;
     }
     if (fieldErrSelector) setFieldError(inputSelector, fieldErrSelector, "");
-    rememberOperator(val);
+    rememberOperator(val, inputSelector);
     return val;
   }
 
@@ -579,6 +613,7 @@
     st.lastSeq = 0;
     st.unseen = [];
     st.allFindings = [];
+    st.oneEmailRaw = null;
     st.oneEmailLoaded = false;
     persistRunId(null);
     clearCopyStatus();
@@ -589,7 +624,9 @@
     $("#mapping-panel")?.classList.add("hidden");
     $("#inspector-verdict-hero")?.classList.add("hidden");
     $("#publish-summary-card")?.classList.add("hidden");
+    $("#publish-criticals-box")?.classList.add("hidden");
     $("#publish-warnings-box")?.classList.add("hidden");
+    $("#one-email-slug-bar")?.classList.add("hidden");
     $("#inspector-empty-state")?.classList.remove("hidden");
     $("#publish-empty-state")?.classList.remove("hidden");
 
@@ -727,7 +764,7 @@
     $("#staged-file-bar")?.classList.add("hidden");
     $("#sheet-picker")?.classList.add("hidden");
     if ($("#btn-start-run")) $("#btn-start-run").disabled = true;
-    $("#start-run-hint")?.classList.remove("hidden");
+    updateStartRunHint();
     setStatus("#upload-status", "");
   }
 
@@ -738,9 +775,6 @@
       return;
     }
     clearGlobalAlert();
-    if (st.runId) {
-      resetActiveRunContext();
-    }
     const fd = new FormData();
     fd.append("file", file);
     fd.append("supplier_id", $("#preset-select").value.split("|")[0]);
@@ -762,7 +796,7 @@
         .join("");
       $("#sheet-picker").classList.toggle("hidden", !u.requires_sheet_selection);
       $("#btn-start-run").disabled = false;
-      $("#start-run-hint")?.classList.add("hidden");
+      updateStartRunHint();
     } catch (e) {
       setStatus("#upload-status", `Upload error: ${e.message}`, true);
     }
@@ -1024,6 +1058,11 @@
       const isCur = btn.dataset.sortKey === st.findingsSort.key;
       th.setAttribute("aria-sort", isCur ? (st.findingsSort.dir === "asc" ? "ascending" : "descending") : "none");
     });
+    const sortSel = $("#filter-sort");
+    const val = `${st.findingsSort.key}:${st.findingsSort.dir}`;
+    if (sortSel && Array.from(sortSel.options).some((o) => o.value === val)) {
+      sortSel.value = val;
+    }
   }
 
   function renderFindingsTable() {
@@ -1081,7 +1120,7 @@
         const sevCls = r.severity === "CRITICAL" ? "badge-err" : "badge-warn";
         return (
           `<tr><td data-label="Gate">${esc(humanGate(r.gate))}</td>` +
-          `<td data-label="Line" class="num-cell">${esc(lineText)}</td>` +
+          `<td data-label="Line" class="num-cell line-cell">${esc(lineText)}</td>` +
           `<td data-label="SKU">${skuCell}</td>` +
           `<td data-label="Check ID"><code>${esc(r.check_id)}</code></td>` +
           `<td data-label="Severity"><span class="${sevCls}">${esc(r.severity)}</span></td>` +
@@ -1145,6 +1184,7 @@
         : `Review Warnings Before Publish (${supLabel})`;
       $("#verdict-hero-meta").textContent =
         `Status: ${humanStatus(status)} · Critical: ${totalCrit} · Warnings: ${totalWarn} · ACES Fitment: ${acesPct}%`;
+      $("#btn-hero-copy-email")?.classList.toggle("hidden", !st.runId);
       $("#btn-hero-to-publish")?.classList.toggle(
         "hidden",
         isBlocked || isRolledBack || isFailed || status === "AWAITING_MAPPING_CONFIRMATION"
@@ -1204,6 +1244,28 @@
         } else {
           noteEl.className = "callout is-ok";
           noteEl.textContent = "All Gate 1 and Gate 2 checks passed. Enter your operator name to sign and publish.";
+        }
+      }
+
+      const critBox = $("#publish-criticals-box");
+      const critList = $("#publish-criticals-list");
+      const criticals = st.allFindings
+        .filter((r) => String(r.severity || "").toUpperCase() === "CRITICAL")
+        .sort(compareFindings);
+      if (critBox && critList) {
+        if (!isRolledBack && !isFailed && criticals.length > 0) {
+          critList.innerHTML = criticals
+            .slice(0, 6)
+            .map((c) => {
+              const lineStr = c.line_number === 0 ? "File-level" : `L${c.line_number}`;
+              return `<li><code>${esc(c.check_id)}</code> (${esc(humanGate(c.gate))} · ${esc(lineStr)}): ${esc(c.message)}${
+                c.total_failure_count > 1 ? ` (${esc(c.total_failure_count)} rows)` : ""
+              }</li>`;
+            })
+            .join("");
+          critBox.classList.remove("hidden");
+        } else {
+          critBox.classList.add("hidden");
         }
       }
 
@@ -1420,9 +1482,12 @@
 
     if (mail) {
       st.oneEmailLoaded = true;
-      $("#one-email-box").textContent = `Subject: ${mail.subject}\n\n${mail.body_text}`;
+      st.oneEmailRaw = mail;
+      renderOneEmailBox();
     } else {
       st.oneEmailLoaded = false;
+      st.oneEmailRaw = null;
+      $("#one-email-slug-bar")?.classList.add("hidden");
       $("#one-email-box").textContent = "One-Email diagnostic is not yet available for this run.";
     }
     clearCopyStatus();
@@ -1499,6 +1564,21 @@
     }
   }
 
+  function renderOneEmailBox() {
+    const mail = st.oneEmailRaw;
+    if (!mail) return;
+    let rawText = `Subject: ${mail.subject}\n\n${mail.body_text}`;
+    const supId = st.runData?.supplier_id || "";
+    const friendly = supId ? friendlySupplier(supId) : "";
+    const hasSlug = Boolean(supId && friendly && friendly !== supId && rawText.includes(supId));
+    $("#one-email-slug-bar")?.classList.toggle("hidden", !hasSlug);
+    const useFriendly = hasSlug && Boolean($("#chk-friendly-email")?.checked);
+    if (useFriendly) {
+      rawText = rawText.split(supId).join(friendly);
+    }
+    $("#one-email-box").textContent = rawText;
+  }
+
   async function copyOneEmail() {
     if (!st.runId) {
       $("#copy-status").textContent = "No active run.";
@@ -1508,7 +1588,8 @@
       try {
         const mail = await api(`/api/runs/${encodeURIComponent(st.runId)}/one-email`);
         st.oneEmailLoaded = true;
-        $("#one-email-box").textContent = `Subject: ${mail.subject}\n\n${mail.body_text}`;
+        st.oneEmailRaw = mail;
+        renderOneEmailBox();
       } catch (e) {
         $("#copy-status").textContent = `Diagnostic unavailable: ${e.message}`;
         return;
@@ -1645,7 +1726,13 @@
     if (!st.snapshotId) return;
     const approved_by = validateOperator("#pub-approved-by", "#publish-status", "#pub-operator-err");
     if (!approved_by) return;
-    const reason = $("#pub-reason").value.trim() || "Operator rollback";
+    const reason = $("#pub-reason").value.trim();
+    if (!reason) {
+      setFieldError("#pub-reason", "#pub-reason-err", "Enter an incident reason explaining why this snapshot is being rolled back.");
+      $("#pub-reason")?.focus();
+      return;
+    }
+    setFieldError("#pub-reason", "#pub-reason-err", "");
 
     const accepted = await openConfirmDialog({
       title: "Confirm Emergency Snapshot Rollback",
@@ -1654,10 +1741,10 @@
       description:
         "Rolling back immediately restores the previous active supplier snapshot and appends a rollback audit record.",
       details: [
-        ["Target Snapshot", st.snapshotId],
+        ["Snapshot Being Reverted", st.snapshotId],
         ["Supplier", friendlySupplier(st.runData?.supplier_id || st.receiptData?.supplier_id)],
         ["Approved By", approved_by],
-        ["Reason", reason],
+        ["Incident Reason", reason],
       ],
       confirmLabel: "Confirm Rollback",
       confirmClass: "btn-danger",
@@ -2173,10 +2260,20 @@
   $("#intake-operator-name")?.addEventListener("input", (e) => {
     setFieldError("#intake-operator-name", "#intake-operator-err", "");
     const v = e.target.value.trim();
-    if (v && !RESERVED_ACTORS.has(v.toLowerCase())) rememberOperator(v);
+    if (isValidOperator(v)) rememberOperator(v, "#intake-operator-name");
+    else updateStartRunHint();
   });
-  $("#pub-approved-by")?.addEventListener("input", () => setFieldError("#pub-approved-by", "#pub-operator-err", ""));
+  $("#map-approved-by")?.addEventListener("input", (e) => {
+    const v = e.target.value.trim();
+    if (isValidOperator(v)) rememberOperator(v, "#map-approved-by");
+  });
+  $("#pub-approved-by")?.addEventListener("input", (e) => {
+    setFieldError("#pub-approved-by", "#pub-operator-err", "");
+    const v = e.target.value.trim();
+    if (isValidOperator(v)) rememberOperator(v, "#pub-approved-by");
+  });
   $("#pub-reason")?.addEventListener("input", () => setFieldError("#pub-reason", "#pub-reason-err", ""));
+  $("#chk-friendly-email")?.addEventListener("change", renderOneEmailBox);
 
   $("#preset-select").addEventListener("change", syncQuarantineToggleDefault);
   $("#file-input").addEventListener("change", (e) => handleUpload(e.target.files[0]));
@@ -2237,6 +2334,28 @@
       }, 2500);
     }
   });
+  $("#btn-hero-copy-email")?.addEventListener("click", async () => {
+    const btn = $("#btn-hero-copy-email");
+    await copyOneEmail();
+    const copyText = $("#copy-status")?.textContent || "Copied!";
+    if (btn) {
+      const orig = "Copy One-Email";
+      btn.textContent = copyText;
+      setTimeout(() => {
+        if (btn.textContent === copyText) btn.textContent = orig;
+      }, 2500);
+    }
+  });
+  $("#btn-pub-filter-criticals")?.addEventListener("click", () => {
+    if ($("#filter-severity")) $("#filter-severity").value = "CRITICAL";
+    if ($("#filter-gate")) $("#filter-gate").value = "ALL";
+    if ($("#findings-search")) $("#findings-search").value = "";
+    renderFindingsTable();
+    setTab("inspector");
+    setTimeout(() => {
+      $("#findings-table")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+  });
   $("#btn-hero-to-publish")?.addEventListener("click", () => setTab("publish"));
   $("#btn-hero-to-hold")?.addEventListener("click", () => setTab("publish"));
   $("#btn-lineage-back")?.addEventListener("click", () => {
@@ -2261,8 +2380,23 @@
 
   $("#filter-severity")?.addEventListener("change", renderFindingsTable);
   $("#filter-gate")?.addEventListener("change", renderFindingsTable);
+  $("#filter-sort")?.addEventListener("change", (e) => {
+    const [key, dir] = String(e.target.value || "severity:asc").split(":");
+    if (key) {
+      st.findingsSort = { key, dir: dir === "desc" ? "desc" : "asc" };
+      renderFindingsTable();
+    }
+  });
   $("#findings-search")?.addEventListener("input", renderFindingsTable);
   $("#btn-reset-filters")?.addEventListener("click", resetFindingsFilters);
+
+  // Close open inline ? help disclosures on outside click or sibling open
+  document.addEventListener("click", (e) => {
+    const inside = e.target.closest("details.help-disclosure");
+    document.querySelectorAll("details.help-disclosure[open]").forEach((d) => {
+      if (d !== inside) d.removeAttribute("open");
+    });
+  });
 
   // Recent & Held Runs quick-resume on Intake
   $("#intake-recent-runs-list")?.addEventListener("click", (e) => {
@@ -2352,6 +2486,13 @@
           e.preventDefault();
           closeLineageDrawer({ restoreFocus: true });
         }
+        return;
+      }
+      const openHelp = document.querySelector("details.help-disclosure[open]");
+      if (openHelp) {
+        e.preventDefault();
+        openHelp.removeAttribute("open");
+        openHelp.querySelector("summary")?.focus();
         return;
       }
       if (getActiveTabName() === "inspector" && hasActiveFindingsFilters()) {

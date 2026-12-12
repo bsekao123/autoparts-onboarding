@@ -69,8 +69,8 @@
               </select>
             </div>
             <div class="field-group">
-              <label for="intake-operator-name">Operator Name</label>
-              <input id="intake-operator-name" type="text" value="" autocomplete="username" placeholder="e.g. jane.doe" aria-describedby="intake-operator-err">
+              <label for="intake-operator-name">Operator Name <span class="req-tag">(required)</span></label>
+              <input id="intake-operator-name" type="text" value="" required autocomplete="username" placeholder="e.g. jane.doe" aria-describedby="intake-operator-err">
               <span id="intake-operator-err" class="field-error" role="alert"></span>
             </div>
           </div>
@@ -120,7 +120,7 @@
             <button id="btn-start-run" type="button" class="btn-primary" disabled aria-describedby="start-run-hint">Start Onboarding Run</button>
             <button id="btn-download-template" type="button" class="btn-secondary">Download Class-E Template (.csv)</button>
           </div>
-          <p id="start-run-hint" class="field-hint">Upload a supplier file above to enable starting a run.</p>
+          <p id="start-run-hint" class="field-hint">Upload a supplier file and enter your operator name above to start a run.</p>
         </article>
 
         <article class="card card-secondary">
@@ -183,6 +183,7 @@
           </div>
         </div>
         <div class="verdict-hero-actions">
+          <button id="btn-hero-copy-email" type="button" class="btn-secondary hidden">Copy One-Email</button>
           <button id="btn-hero-to-publish" type="button" class="btn-publish hidden">Proceed to Publish &amp; Receipt</button>
           <button id="btn-hero-to-hold" type="button" class="btn-warn hidden">Review Hold Options</button>
         </div>
@@ -265,27 +266,13 @@
       <article class="card">
         <div class="card-header-bar">
           <div>
-            <h2>One-Email Supplier Diagnostic</h2>
-            <p class="card-subtitle">Complete Gate 1 + Gate 2 defect report ready to send to the supplier in a single turnaround.</p>
-          </div>
-          <div class="actions-inline">
-            <span id="copy-status" class="muted" role="status" aria-live="polite"></span>
-            <button id="btn-copy-email" type="button" class="btn-primary" disabled>Copy One-Email Supplier Diagnostic</button>
-          </div>
-        </div>
-        <pre id="one-email-box" class="code-box one-email-code-box">Run Gate 1 &amp; Gate 2 to generate diagnostic...</pre>
-      </article>
-
-      <article class="card">
-        <div class="card-header-bar">
-          <div>
             <h2>Gate 1 &amp; Gate 2 Line-Level Findings</h2>
             <p class="card-subtitle">Click any SKU to inspect its end-to-end lineage right here without leaving your triage view.</p>
           </div>
-          <span id="findings-count-label" class="muted num-cell">0 findings</span>
+          <span id="findings-count-label" class="muted num-cell" role="status" aria-live="polite" aria-atomic="true">0 findings</span>
         </div>
 
-        <div class="filter-toolbar" role="search" aria-label="Filter line-level findings">
+        <div class="filter-toolbar" role="search" aria-label="Filter and sort line-level findings">
           <div class="filter-group">
             <label for="filter-severity" class="sr-only">Filter by severity</label>
             <select id="filter-severity" aria-label="Filter by severity">
@@ -300,6 +287,19 @@
               <option value="ALL">All Gates</option>
               <option value="gate1">Gate 1 (Schema &amp; SPC)</option>
               <option value="gate2">Gate 2 (ACES/PIES)</option>
+            </select>
+          </div>
+          <div class="filter-group filter-sort">
+            <label for="filter-sort" class="sr-only">Sort findings</label>
+            <select id="filter-sort" aria-label="Sort findings">
+              <option value="severity:asc">Sort: Severity (Critical first)</option>
+              <option value="severity:desc">Sort: Severity (Warnings first)</option>
+              <option value="line:asc">Sort: Line (Low to High)</option>
+              <option value="line:desc">Sort: Line (High to Low)</option>
+              <option value="gate:asc">Sort: Gate (Gate 1 first)</option>
+              <option value="gate:desc">Sort: Gate (Gate 2 first)</option>
+              <option value="count:desc">Sort: Count (High to Low)</option>
+              <option value="count:asc">Sort: Count (Low to High)</option>
             </select>
           </div>
           <div class="filter-group filter-search">
@@ -328,6 +328,26 @@
             </tbody>
           </table>
         </div>
+      </article>
+
+      <article class="card">
+        <div class="card-header-bar">
+          <div>
+            <h2>One-Email Supplier Diagnostic</h2>
+            <p class="card-subtitle">Complete Gate 1 + Gate 2 defect report ready to send to the supplier in a single turnaround.</p>
+          </div>
+          <div class="actions-inline">
+            <span id="copy-status" class="muted" role="status" aria-live="polite"></span>
+            <button id="btn-copy-email" type="button" class="btn-primary" disabled>Copy One-Email Supplier Diagnostic</button>
+          </div>
+        </div>
+        <div id="one-email-slug-bar" class="one-email-slug-bar hidden">
+          <label for="chk-friendly-email" class="friendly-email-toggle">
+            <input id="chk-friendly-email" type="checkbox" checked>
+            <span>Use friendly supplier name in outbound copy (hides raw internal supplier ID)</span>
+          </label>
+        </div>
+        <pre id="one-email-box" class="code-box one-email-code-box">Run Gate 1 &amp; Gate 2 to generate diagnostic...</pre>
       </article>
     </section>
 
@@ -389,6 +409,13 @@
           </div>
         </div>
         <div id="publish-gate-note" class="callout hidden"></div>
+        <div id="publish-criticals-box" class="publish-criticals-box hidden">
+          <div class="publish-box-header">
+            <strong class="publish-criticals-title">Blocking Critical Defects</strong>
+            <button id="btn-pub-filter-criticals" type="button" class="btn-ghost-sm">Filter Criticals in Inspector</button>
+          </div>
+          <ul id="publish-criticals-list" class="publish-warnings-list"></ul>
+        </div>
         <div id="publish-warnings-box" class="publish-warnings-box hidden">
           <strong class="publish-warnings-title">Active Warnings to Review</strong>
           <ul id="publish-warnings-list" class="publish-warnings-list"></ul>
@@ -407,7 +434,7 @@
           </div>
           <div class="field-group">
             <label for="pub-reason">Hold / Rollback Reason</label>
-            <input id="pub-reason" type="text" placeholder="Required when placing a run on Hold; optional for Rollback" aria-describedby="pub-reason-err">
+            <input id="pub-reason" type="text" placeholder="Required when placing a run on Hold or triggering Rollback" aria-describedby="pub-reason-err">
             <span id="pub-reason-err" class="field-error" role="alert"></span>
           </div>
           <div class="publish-action-groups">

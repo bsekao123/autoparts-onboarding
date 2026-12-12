@@ -121,6 +121,8 @@
 
   const st = {
     upload: null,
+    uploadSupplierId: null,
+    quarantineManualOverride: false,
     preflightFile: null,
     runId: null,
     runData: null,
@@ -128,6 +130,8 @@
     receiptData: null,
     snapshotId: null,
     sse: null,
+    sseAlertActive: false,
+    selectSeq: 0,
     lastSeq: 0,
     unseen: [],
     allFindings: [],
@@ -136,6 +140,7 @@
     connectors: [],
     lastSyncedOperator: "",
     oneEmailRaw: null,
+    oneEmailCopyText: "",
     oneEmailLoaded: false,
     copyTimer: null,
     lineageContext: null,
@@ -272,6 +277,7 @@
   }
 
   function clearGlobalAlert() {
+    st.sseAlertActive = false;
     $("#global-alert")?.classList.add("hidden");
   }
 
@@ -282,11 +288,12 @@
     return data;
   }
 
-  function setStatus(selector, msg, isError = false) {
+  function setStatus(selector, msg, isError = false, isWarn = false) {
     const el = $(selector);
     if (!el) return;
     el.textContent = msg;
-    el.classList.toggle("is-error", isError);
+    el.classList.toggle("is-error", Boolean(isError));
+    el.classList.toggle("is-warn", Boolean(isWarn) && !isError);
   }
 
   function setFieldError(inputSel, errSel, msg) {
@@ -312,6 +319,7 @@
       btn.removeAttribute("aria-busy");
       btn.textContent = prevText;
       btn.disabled = prevDisabled;
+      if (btn.id === "btn-start-run") updateStartRunHint();
       syncRunActionStates();
     }
   }
@@ -325,10 +333,16 @@
 
   function updateStartRunHint() {
     const hint = $("#start-run-hint");
-    if (!hint) return;
+    const startBtn = $("#btn-start-run");
     const hasFile = Boolean(st.upload);
-    const hasActor = isValidOperator($("#intake-operator-name")?.value || getSessionOperator());
-    if (hasFile && hasActor) {
+    const actorEl = $("#intake-operator-name");
+    const hasActor = isValidOperator(actorEl ? actorEl.value : getSessionOperator());
+    const canStart = hasFile && hasActor;
+    if (startBtn && startBtn.getAttribute("aria-busy") !== "true") {
+      startBtn.disabled = !canStart;
+    }
+    if (!hint) return;
+    if (canStart) {
       hint.classList.add("hidden");
       return;
     }
@@ -388,12 +402,35 @@
     return val;
   }
 
-  function syncQuarantineToggleDefault() {
+  function syncQuarantineToggleDefault(force = false) {
     const chk = document.getElementById("chk-quarantine-rows");
     const preset = $("#preset-select")?.value || "";
     const connectorId = preset.split("|")[1] || "";
-    if (chk && connectorId in st.connectorDefaults) {
+    if (chk && (force || !st.quarantineManualOverride) && connectorId in st.connectorDefaults) {
       chk.checked = Boolean(st.connectorDefaults[connectorId]);
+    }
+  }
+
+  function handlePresetChange() {
+    syncQuarantineToggleDefault(false);
+    if (!st.upload) return;
+    const [selectedSup, selectedConn] = ($("#preset-select")?.value || "").split("|");
+    const kb = ((st.upload.byte_size || 0) / 1024).toFixed(1);
+    if ($("#staged-file-info")) {
+      $("#staged-file-info").textContent = `Staged: ${st.upload.filename} (${kb} KB · ${st.upload.detected_format}) · Target: ${friendlySupplier(selectedSup)}`;
+    }
+    if (st.uploadSupplierId && selectedSup && selectedSup !== st.uploadSupplierId) {
+      setStatus(
+        "#upload-status",
+        `Supplier changed to ${friendlySupplier(selectedSup)} (${friendlyConnector(selectedConn)}). Staged file ${st.upload.filename} will run under this new supplier, or click Clear File to upload a different feed.`,
+        false,
+        true
+      );
+    } else {
+      setStatus(
+        "#upload-status",
+        `Ready to run: ${st.upload.filename} (${st.upload.detected_format}, ${st.upload.detected_encoding}) · SHA-256 ${st.upload.blob_sha256.slice(0, 12)}`
+      );
     }
   }
 
@@ -539,6 +576,16 @@
       else otherGroup.push(r);
     });
 
+    const sortNewest = (a, b) => {
+      const ta = Date.parse(a?.started_at || "") || 0;
+      const tb = Date.parse(b?.started_at || "") || 0;
+      if (tb !== ta) return tb - ta;
+      return String(b?.run_id || "").localeCompare(String(a?.run_id || ""));
+    };
+    activeGroup.sort(sortNewest);
+    heldGroup.sort(sortNewest);
+    otherGroup.sort(sortNewest);
+
     const parts = [`<option value="">Select a run (${byId.size} available)</option>`];
     if (activeGroup.length) {
       parts.push(`<optgroup label="Active (${activeGroup.length})">${activeGroup.map(formatRunSwitcherOption).join("")}</optgroup>`);
@@ -614,6 +661,7 @@
     st.unseen = [];
     st.allFindings = [];
     st.oneEmailRaw = null;
+    st.oneEmailCopyText = "";
     st.oneEmailLoaded = false;
     persistRunId(null);
     clearCopyStatus();
@@ -627,6 +675,8 @@
     $("#publish-criticals-box")?.classList.add("hidden");
     $("#publish-warnings-box")?.classList.add("hidden");
     $("#one-email-slug-bar")?.classList.add("hidden");
+    $("#one-email-header")?.classList.add("hidden");
+    if ($("#one-email-subject")) $("#one-email-subject").textContent = "";
     $("#inspector-empty-state")?.classList.remove("hidden");
     $("#publish-empty-state")?.classList.remove("hidden");
 
@@ -640,6 +690,12 @@
     $("#spc-badges").innerHTML = `<span class="muted">Run Gate 1 &amp; Gate 2 to evaluate statistical anomalies.</span>`;
     $("#one-email-box").textContent = "Run Gate 1 & Gate 2 to generate diagnostic...";
     $("#m7-remediation-summary")?.classList.add("hidden");
+    const remDetails = $("#remediation-diff-details");
+    if (remDetails) {
+      remDetails.open = false;
+      remDetails.classList.add("hidden");
+    }
+    if ($("#remediation-diff-tbody")) $("#remediation-diff-tbody").innerHTML = "";
     $("#receipt-summary")?.classList.add("hidden");
     $("#receipt-empty-note")?.classList.remove("hidden");
     $("#receipt-box").textContent = "No receipt loaded yet.";
@@ -664,6 +720,7 @@
     const canMutate = hasRun && (canPublish || canHold || rollbackOk);
 
     if ($("#btn-copy-email")) $("#btn-copy-email").disabled = !hasRun;
+    if ($("#btn-download-email")) $("#btn-download-email").disabled = !hasRun;
     if ($("#btn-publish")) $("#btn-publish").disabled = !canPublish;
     const holdBtn = $("#btn-hold");
     if (holdBtn) {
@@ -760,10 +817,10 @@
 
   function clearStagedUpload() {
     st.upload = null;
+    st.uploadSupplierId = null;
     if ($("#file-input")) $("#file-input").value = "";
     $("#staged-file-bar")?.classList.add("hidden");
     $("#sheet-picker")?.classList.add("hidden");
-    if ($("#btn-start-run")) $("#btn-start-run").disabled = true;
     updateStartRunHint();
     setStatus("#upload-status", "");
   }
@@ -775,27 +832,28 @@
       return;
     }
     clearGlobalAlert();
+    const supplierId = $("#preset-select").value.split("|")[0];
     const fd = new FormData();
     fd.append("file", file);
-    fd.append("supplier_id", $("#preset-select").value.split("|")[0]);
+    fd.append("supplier_id", supplierId);
     setStatus("#upload-status", "Uploading and hashing file...");
     try {
       const u = await api("/api/uploads", { method: "POST", body: fd });
       st.upload = u;
+      st.uploadSupplierId = supplierId;
       setStatus(
         "#upload-status",
         `Ready to run: ${u.filename} (${u.detected_format}, ${u.detected_encoding}) · SHA-256 ${u.blob_sha256.slice(0, 12)}`
       );
       if ($("#staged-file-info")) {
         const kb = ((u.byte_size || file.size) / 1024).toFixed(1);
-        $("#staged-file-info").textContent = `Staged: ${u.filename} (${kb} KB · ${u.detected_format})`;
+        $("#staged-file-info").textContent = `Staged: ${u.filename} (${kb} KB · ${u.detected_format}) · Target: ${friendlySupplier(supplierId)}`;
       }
       $("#staged-file-bar")?.classList.remove("hidden");
       $("#xlsx-sheet-select").innerHTML = (u.sheets || [])
         .map((s) => `<option value="${esc(s)}">${esc(s)}</option>`)
         .join("");
       $("#sheet-picker").classList.toggle("hidden", !u.requires_sheet_selection);
-      $("#btn-start-run").disabled = false;
       updateStartRunHint();
     } catch (e) {
       setStatus("#upload-status", `Upload error: ${e.message}`, true);
@@ -977,6 +1035,7 @@
     };
     es.onerror = () => {
       if (es.readyState === EventSource.CLOSED) return;
+      st.sseAlertActive = true;
       showGlobalAlert("Live pipeline stream interrupted. Refreshing run status from the server...");
       refreshRun(runId).catch(() => {});
     };
@@ -1377,7 +1436,16 @@
         mob.textContent = "Stage 6/6 · Rolled Back";
       } else if (run.verdict === "BLOCK" || status === "FAILED") {
         mob.className = "mobile-stage-summary is-err";
-        mob.textContent = g1Crit > 0 ? "Gate 1 Blocked" : g2Crit > 0 ? "Gate 2 Blocked" : "Run Blocked";
+        const totalCrit = g1Crit + g2Crit;
+        if (g1Crit > 0 && g2Crit > 0) {
+          mob.textContent = `Gate 1 & 2 Blocked (${totalCrit} critical)`;
+        } else if (g1Crit > 0) {
+          mob.textContent = `Gate 1 Blocked (${g1Crit} critical)`;
+        } else if (g2Crit > 0) {
+          mob.textContent = `Gate 2 Blocked (${g2Crit} critical)`;
+        } else {
+          mob.textContent = "Run Blocked";
+        }
       } else if (status === "HELD") {
         mob.className = "mobile-stage-summary is-warn";
         mob.textContent = "Stage 6/6 · On Hold";
@@ -1416,6 +1484,7 @@
       api(`/api/runs/${encId}/one-email`).catch(() => null),
       api(`/api/runs/${encId}/receipt`).catch(() => null),
     ]);
+    if (st.sseAlertActive) clearGlobalAlert();
 
     st.runId = run.run_id;
     st.runData = run;
@@ -1487,7 +1556,10 @@
     } else {
       st.oneEmailLoaded = false;
       st.oneEmailRaw = null;
+      st.oneEmailCopyText = "";
       $("#one-email-slug-bar")?.classList.add("hidden");
+      $("#one-email-header")?.classList.add("hidden");
+      if ($("#one-email-subject")) $("#one-email-subject").textContent = "";
       $("#one-email-box").textContent = "One-Email diagnostic is not yet available for this run.";
     }
     clearCopyStatus();
@@ -1511,13 +1583,41 @@
     const summaryEl = document.getElementById("m7-remediation-summary");
     const badgesEl = document.getElementById("m7-remediation-badges");
     const dlBtn = document.getElementById("btn-download-quarantine");
+    const diffDetails = document.getElementById("remediation-diff-details");
+    const diffSummary = document.getElementById("remediation-diff-summary");
+    const diffTbody = document.getElementById("remediation-diff-tbody");
     if (badgesEl) {
       badgesEl.textContent =
         `Auto-Mapped ≥90%: ${autoMappedCount} · Normalised Auto-Fixes: ${normFixCount} · Quarantined Rows: ${quarantinedCount}`;
     }
     if (summaryEl) {
-      const showSummary = autoMappedCount > 0 || normFixCount > 0 || quarantinedCount > 0;
+      const showSummary = autoMappedCount > 0 || normFixCount > 0 || quarantinedCount > 0 || remLog.length > 0;
       summaryEl.classList.toggle("hidden", !showSummary);
+    }
+    if (diffDetails && diffSummary && diffTbody) {
+      if (remLog.length > 0) {
+        const changeWord = remLog.length === 1 ? "change" : "changes";
+        diffSummary.textContent = `Inspect Auto-Remediation Diffs (${remLog.length} ${changeWord})`;
+        diffTbody.innerHTML = remLog
+          .map((item) => {
+            const lineLabel = item.line_number != null ? `L${item.line_number}` : "—";
+            return (
+              `<tr>` +
+              `<td data-label="Line" class="num-cell">${esc(lineLabel)}</td>` +
+              `<td data-label="Field"><code>${esc(item.field || "—")}</code></td>` +
+              `<td data-label="Rule"><code>${esc(item.rule_id || "—")}</code></td>` +
+              `<td data-label="Before"><del class="diff-before">${esc(item.before_sample ?? "—")}</del></td>` +
+              `<td data-label="After"><ins class="diff-after">${esc(item.after_sample ?? "—")}</ins></td>` +
+              `</tr>`
+            );
+          })
+          .join("");
+        diffDetails.classList.remove("hidden");
+      } else {
+        diffDetails.open = false;
+        diffDetails.classList.add("hidden");
+        diffTbody.innerHTML = "";
+      }
     }
     if (dlBtn) {
       if (quarantinedCount > 0) {
@@ -1539,6 +1639,7 @@
       resetActiveRunContext();
       return;
     }
+    const reqSeq = ++st.selectSeq;
     clearGlobalAlert();
     clearCopyStatus();
     if (st.sse) {
@@ -1552,31 +1653,76 @@
     setStatus("#publish-status", "");
     setFieldError("#pub-approved-by", "#pub-operator-err", "");
     setFieldError("#pub-reason", "#pub-reason-err", "");
+    setRunLoadingState(true, runId);
+    $("#tab-inspector")?.setAttribute("aria-busy", "true");
+    $("#tab-publish")?.setAttribute("aria-busy", "true");
+    const switcher = $("#run-switcher");
+    if (switcher) switcher.disabled = true;
     try {
       await refreshRun(runId);
+      if (reqSeq !== st.selectSeq) return;
       if (String(st.runData?.status || "").toUpperCase() === "RUNNING") {
         connectSSE(runId);
       }
       if (navigateTo) setTab(navigateTo);
     } catch (e) {
+      if (reqSeq !== st.selectSeq) return;
       showGlobalAlert(`Could not load run ${runId}: ${e.message}`);
       resetActiveRunContext();
+    } finally {
+      if (reqSeq === st.selectSeq) {
+        setRunLoadingState(false);
+        $("#tab-inspector")?.removeAttribute("aria-busy");
+        $("#tab-publish")?.removeAttribute("aria-busy");
+        if (switcher) switcher.disabled = false;
+      }
     }
   }
 
   function renderOneEmailBox() {
     const mail = st.oneEmailRaw;
     if (!mail) return;
-    let rawText = `Subject: ${mail.subject}\n\n${mail.body_text}`;
+    let subjectText = String(mail.subject || "");
+    let bodyText = String(mail.body_text || "");
     const supId = st.runData?.supplier_id || "";
     const friendly = supId ? friendlySupplier(supId) : "";
-    const hasSlug = Boolean(supId && friendly && friendly !== supId && rawText.includes(supId));
+    const combinedRaw = `${subjectText}\n${bodyText}`;
+    const hasSlug = Boolean(supId && friendly && friendly !== supId && combinedRaw.includes(supId));
     $("#one-email-slug-bar")?.classList.toggle("hidden", !hasSlug);
     const useFriendly = hasSlug && Boolean($("#chk-friendly-email")?.checked);
     if (useFriendly) {
-      rawText = rawText.split(supId).join(friendly);
+      subjectText = subjectText.split(supId).join(friendly);
+      bodyText = bodyText.split(supId).join(friendly);
     }
-    $("#one-email-box").textContent = rawText;
+    st.oneEmailCopyText = `Subject: ${subjectText}\n\n${bodyText}`;
+    if ($("#one-email-subject")) $("#one-email-subject").textContent = subjectText;
+    $("#one-email-header")?.classList.toggle("hidden", !subjectText);
+    $("#one-email-box").textContent = bodyText;
+  }
+
+  async function downloadOneEmail() {
+    if (!st.runId) return;
+    if (!st.oneEmailLoaded) {
+      try {
+        const mail = await api(`/api/runs/${encodeURIComponent(st.runId)}/one-email`);
+        st.oneEmailLoaded = true;
+        st.oneEmailRaw = mail;
+        renderOneEmailBox();
+      } catch (e) {
+        $("#copy-status").textContent = `Diagnostic unavailable: ${e.message}`;
+        return;
+      }
+    }
+    const text = st.oneEmailCopyText || $("#one-email-box").textContent;
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${st.runId}_supplier_diagnostic.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   }
 
   async function copyOneEmail() {
@@ -1595,7 +1741,7 @@
         return;
       }
     }
-    const text = $("#one-email-box").textContent;
+    const text = st.oneEmailCopyText || $("#one-email-box").textContent;
     let copied = false;
     try {
       if (navigator.clipboard?.writeText) {
@@ -2008,10 +2154,16 @@
       listEl.innerHTML = "";
       return;
     }
+    ordered.sort((a, b) => {
+      const ta = Date.parse(a?.started_at || "") || 0;
+      const tb = Date.parse(b?.started_at || "") || 0;
+      if (tb !== ta) return tb - ta;
+      return String(b?.run_id || "").localeCompare(String(a?.run_id || ""));
+    });
     const topRows = ordered.slice(0, 6);
     if (badgeEl) {
       badgeEl.textContent = heldList.length
-        ? `${heldList.length} held · ${topRows.length} shown`
+        ? `${heldList.length} held · ${topRows.length} newest shown`
         : `${topRows.length} recent`;
     }
     listEl.innerHTML =
@@ -2019,9 +2171,11 @@
       topRows
         .map((r) => {
           const vCls = r.verdict === "PASS" ? "badge-pass" : r.verdict === "BLOCK" ? "badge-err" : "badge-warn";
+          const suffix = shortRunSuffix(r.run_id);
+          const suffixHtml = suffix ? `<span class="run-suffix-tag" title="${esc(r.run_id)}">${esc(suffix)}</span>` : "";
           return (
             `<tr><td data-label="Supplier"><strong>${esc(friendlySupplier(r.supplier_id))}</strong></td>` +
-            `<td data-label="Input File"><code>${esc(r.input_filename || r.run_id)}</code></td>` +
+            `<td data-label="Input File" title="${esc(r.run_id)}"><code>${esc(r.input_filename || r.run_id)}</code>${suffixHtml}</td>` +
             `<td data-label="Started" class="num-cell">${esc(formatShortTime(r.started_at))}</td>` +
             `<td data-label="Status">${esc(humanStatus(r.status || "—"))}</td>` +
             `<td data-label="Verdict"><span class="${vCls}">${esc(humanVerdict(r.verdict))}</span></td>` +
@@ -2274,14 +2428,18 @@
   });
   $("#pub-reason")?.addEventListener("input", () => setFieldError("#pub-reason", "#pub-reason-err", ""));
   $("#chk-friendly-email")?.addEventListener("change", renderOneEmailBox);
+  $("#chk-quarantine-rows")?.addEventListener("change", () => {
+    st.quarantineManualOverride = true;
+  });
 
-  $("#preset-select").addEventListener("change", syncQuarantineToggleDefault);
+  $("#preset-select").addEventListener("change", handlePresetChange);
   $("#file-input").addEventListener("change", (e) => handleUpload(e.target.files[0]));
   $("#preflight-input").addEventListener("change", (e) => runClientPreflight(e.target.files[0]));
   $("#btn-start-run").addEventListener("click", startRun);
   $("#btn-download-template")?.addEventListener("click", downloadClassETemplate);
   $("#btn-confirm-maps").addEventListener("click", confirmMappings);
   $("#btn-copy-email").addEventListener("click", copyOneEmail);
+  $("#btn-download-email")?.addEventListener("click", downloadOneEmail);
   $("#btn-publish").addEventListener("click", () => publishOrHold("publish"));
   $("#btn-hold").addEventListener("click", () => publishOrHold("hold"));
   $("#btn-download-receipt").addEventListener("click", downloadReceipt);
@@ -2558,7 +2716,8 @@
   // Initial bootstrap
   resetAllStagePills();
   restoreSessionOperator();
-  syncQuarantineToggleDefault();
+  syncQuarantineToggleDefault(true);
+  updateStartRunHint();
   syncRunActionStates();
 
   const initialHash = window.location.hash.slice(1);

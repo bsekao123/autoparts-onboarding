@@ -252,16 +252,40 @@
           </div>
           <p class="card-subtitle">Statistical process control alerts (10&times; price spikes, stock cliffs, constant-quantity traps) shown separately from schema syntax errors.</p>
           <div id="spc-badges" class="badge-strip"><span class="muted">Run Gate 1 &amp; Gate 2 to evaluate statistical anomalies.</span></div>
-          <div id="m7-remediation-summary" class="m7-summary-box hidden">
-            <div class="m7-summary-row">
-              <span id="m7-remediation-badges" class="m7-badges"></span>
-              <a id="btn-download-quarantine" href="#" download class="m7-btn-quarantine hidden">
-                Download Quarantined Rows CSV
-              </a>
-            </div>
-          </div>
         </article>
       </div>
+
+      <article id="m7-remediation-summary" class="card m7-remediation-card hidden" aria-label="Auto-Remediation and Row Quarantine">
+        <div class="card-header-bar">
+          <div>
+            <h2>Auto-Remediation &amp; Row Quarantine</h2>
+            <p class="card-subtitle">Automated encoding repairs, high-confidence mappings, and isolated invalid rows audited prior to publication.</p>
+          </div>
+          <div class="actions-inline">
+            <span id="m7-remediation-badges" class="m7-badges"></span>
+            <a id="btn-download-quarantine" href="#" download class="m7-btn-quarantine hidden">
+              Download Quarantined Rows CSV
+            </a>
+          </div>
+        </div>
+        <details id="remediation-diff-details" class="remediation-diff-details hidden">
+          <summary id="remediation-diff-summary">Inspect Auto-Remediation Diffs (0 changes)</summary>
+          <div class="table-scroll">
+            <table class="data-table mobile-stack-table">
+              <thead>
+                <tr>
+                  <th>Line</th>
+                  <th>Field</th>
+                  <th>Rule</th>
+                  <th>Before</th>
+                  <th>After</th>
+                </tr>
+              </thead>
+              <tbody id="remediation-diff-tbody"></tbody>
+            </table>
+          </div>
+        </details>
+      </article>
 
       <article class="card">
         <div class="card-header-bar">
@@ -338,6 +362,7 @@
           </div>
           <div class="actions-inline">
             <span id="copy-status" class="muted" role="status" aria-live="polite"></span>
+            <button id="btn-download-email" type="button" class="btn-secondary" disabled>Download .txt</button>
             <button id="btn-copy-email" type="button" class="btn-primary" disabled>Copy One-Email Supplier Diagnostic</button>
           </div>
         </div>
@@ -347,7 +372,11 @@
             <span>Use friendly supplier name in outbound copy (hides raw internal supplier ID)</span>
           </label>
         </div>
-        <pre id="one-email-box" class="code-box one-email-code-box">Run Gate 1 &amp; Gate 2 to generate diagnostic...</pre>
+        <div id="one-email-header" class="one-email-header hidden">
+          <span class="one-email-subject-label">Subject</span>
+          <strong id="one-email-subject" class="one-email-subject-value"></strong>
+        </div>
+        <pre id="one-email-box" class="one-email-preview">Run Gate 1 &amp; Gate 2 to generate diagnostic...</pre>
       </article>
     </section>
 

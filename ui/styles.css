@@ -869,12 +869,42 @@ button:disabled {
   white-space: pre-wrap;
   margin: 10px 0 0;
 }
-.one-email-code-box {
-  max-height: 300px;
-  margin-top: 0;
+.one-email-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--brand-border);
+  background: var(--surface-subtle);
+  font-size: 13px;
+}
+.one-email-subject-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--brand-muted);
+}
+.one-email-subject-value {
+  color: var(--brand-ink);
+  font-weight: 700;
+}
+.one-email-preview {
+  background: var(--surface-subtle);
+  color: var(--brand-ink);
+  padding: 14px 16px;
+  border-top: 1px solid var(--brand-border);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+  margin: 0;
 }
 .one-email-slug-bar {
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   padding: 6px 0;
   border-top: 1px solid var(--brand-border);
 }
@@ -1421,21 +1451,60 @@ progress.progress-block::-moz-progress-bar { background-color: var(--action-dang
   flex-shrink: 0;
 }
 
-.m7-summary-box {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--ok-border);
-  border-bottom: 1px solid var(--ok-border);
-  background: var(--ok-surface);
-  font-size: 13px;
-  color: var(--ok-ink);
+.m7-remediation-card {
+  border-left: 3px solid var(--ok-border);
 }
-.m7-summary-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+.remediation-diff-details {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--brand-border);
+}
+.remediation-diff-details summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--brand-ink);
+  padding: 4px 0;
+  user-select: none;
+}
+.remediation-diff-details[open] summary {
+  margin-bottom: 8px;
+}
+.diff-before {
+  display: inline-block;
+  background: var(--err-surface);
+  color: var(--err-ink);
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-decoration: none;
+}
+.diff-after {
+  display: inline-block;
+  background: var(--ok-surface);
+  color: var(--ok-ink);
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-decoration: none;
+}
+.run-suffix-tag {
+  display: inline-block;
+  margin-left: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--brand-muted);
+}
+.status-box.is-warn {
+  color: var(--warn-ink);
+  font-weight: 600;
+}
+.tab-panel[aria-busy="true"] {
+  opacity: 0.72;
+  transition: opacity 0.15s ease;
 }
 .m7-badges {
   font-family: var(--font-mono);

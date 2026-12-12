@@ -48,7 +48,10 @@
 
   <div id="global-alert" class="global-alert hidden" role="alert">
     <span id="global-alert-text"></span>
-    <button id="btn-dismiss-alert" type="button" class="btn-ghost-sm">Dismiss</button>
+    <div class="actions-inline">
+      <button id="btn-retry-alert" type="button" class="btn-secondary hidden">Retry Refresh</button>
+      <button id="btn-dismiss-alert" type="button" class="btn-ghost-sm">Dismiss</button>
+    </div>
   </div>
 
   <main id="main-content" class="container" tabindex="-1">
@@ -84,7 +87,10 @@
 
           <div id="staged-file-bar" class="staged-file-bar hidden">
             <span id="staged-file-info" class="staged-file-info"></span>
-            <button id="btn-clear-upload" type="button" class="btn-ghost-sm">Clear File</button>
+            <div class="actions-inline">
+              <button id="btn-resume-duplicate" type="button" class="btn-secondary hidden">Resume Existing Run</button>
+              <button id="btn-clear-upload" type="button" class="btn-ghost-sm">Clear File</button>
+            </div>
           </div>
 
           <div id="upload-status" class="status-box" role="status" aria-live="polite"></div>
@@ -163,6 +169,7 @@
         </div>
       </div>
 
+      <div id="inspector-content-wrap">
       <div id="inspector-empty-state" class="empty-run-banner">
         <div>
           <strong>No onboarding run selected.</strong>
@@ -193,9 +200,11 @@
         <h2>Human Mapping Confirmation Required</h2>
         <p class="card-subtitle">Assign every unseen supplier column to an AutoParts.com canonical field (or Ignore / Unmapped) before Gate 2 runs.</p>
         <div class="row-inline">
-          <label for="map-approved-by">Operator Name
-            <input id="map-approved-by" type="text" value="" autocomplete="username" placeholder="e.g. jane.doe">
-          </label>
+          <div class="field-group map-actor-field">
+            <label for="map-approved-by">Operator Name <span class="req-tag">(required)</span></label>
+            <input id="map-approved-by" type="text" value="" autocomplete="username" placeholder="e.g. jane.doe" aria-describedby="map-operator-err">
+            <span id="map-operator-err" class="field-error" role="alert"></span>
+          </div>
           <button id="btn-confirm-maps" type="button" class="btn-primary">Confirm Mappings</button>
         </div>
         <div id="map-status" class="status-box" role="status" aria-live="polite"></div>
@@ -378,6 +387,7 @@
         </div>
         <pre id="one-email-box" class="one-email-preview">Run Gate 1 &amp; Gate 2 to generate diagnostic...</pre>
       </article>
+      </div>
     </section>
 
     <section id="tab-publish" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-publish" data-view="publish">
@@ -388,6 +398,7 @@
         </div>
       </div>
 
+      <div id="publish-content-wrap">
       <div id="publish-empty-state" class="empty-run-banner">
         <div>
           <strong>No active run selected for publication.</strong>
@@ -472,6 +483,7 @@
               <button id="btn-hold" type="button" class="btn-warn" disabled>Hold Run</button>
               <button id="btn-download-receipt" type="button" class="btn-secondary" disabled>Download Receipt JSON</button>
             </div>
+            <p id="publish-actor-hint" class="field-hint hidden"></p>
             <div id="danger-action-strip" class="danger-action-strip">
               <span class="danger-label">Emergency Rollback</span>
               <button id="btn-rollback" type="button" class="btn-danger" disabled>Rollback Snapshot</button>
@@ -491,6 +503,7 @@
           </details>
         </article>
       </div>
+      </div>
     </section>
 
     <section id="tab-ops" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-ops" data-view="ops">
@@ -503,22 +516,52 @@
       </div>
       <div id="ops-error-banner" class="callout is-block hidden" role="alert"></div>
 
-      <article class="card">
-        <div class="card-header-bar">
-          <div>
-            <h2>WIP Queue</h2>
-            <p class="card-subtitle">Click any active or held run to open it directly in the Gate 1/2 Inspector.</p>
-          </div>
-          <span id="ops-queue-count" class="m8-pill num-cell">0 runs</span>
-        </div>
-        <div id="ops-queue-box" class="kv-inline-strip"></div>
-        <div id="ops-queue-runs" class="ops-queue-wrap table-scroll"></div>
-      </article>
+      <div class="ops-subtabs" role="tablist" aria-label="Operations Telemetry Sections">
+        <button id="ops-subtab-btn-queue" type="button" class="ops-subtab-btn active" role="tab" aria-selected="true" aria-controls="ops-subpanel-queue" data-ops-subtab="queue">Live Queue &amp; Bottlenecks</button>
+        <button id="ops-subtab-btn-metrics" type="button" class="ops-subtab-btn" role="tab" aria-selected="false" aria-controls="ops-subpanel-metrics" data-ops-subtab="metrics" tabindex="-1">KPIs &amp; Inbox</button>
+        <button id="ops-subtab-btn-tools" type="button" class="ops-subtab-btn" role="tab" aria-selected="false" aria-controls="ops-subpanel-tools" data-ops-subtab="tools" tabindex="-1">Lineage &amp; Cleanup</button>
+      </div>
 
-      <div class="grid-2">
+      <div id="ops-subpanel-queue" class="ops-subpanel active" role="tabpanel" aria-labelledby="ops-subtab-btn-queue" data-ops-panel="queue">
+        <article class="card">
+          <div class="card-header-bar">
+            <div>
+              <h3>WIP Queue</h3>
+              <p class="card-subtitle">Newest runs first. Filter by supplier, filename, or verdict and inspect directly in Gate 1/2 Inspector.</p>
+            </div>
+            <span id="ops-queue-count" class="m8-pill num-cell">0 runs</span>
+          </div>
+          <div id="ops-queue-box" class="kv-inline-strip"></div>
+          <div class="filter-toolbar ops-queue-toolbar" role="search" aria-label="Filter WIP Queue runs">
+            <div class="filter-group">
+              <label for="ops-queue-verdict" class="sr-only">Filter queue by verdict</label>
+              <select id="ops-queue-verdict" aria-label="Filter queue by verdict">
+                <option value="ALL">All Verdicts</option>
+                <option value="BLOCK">Blocked Only</option>
+                <option value="WARN">Warnings Only</option>
+                <option value="PASS">Pass Only</option>
+              </select>
+            </div>
+            <div class="filter-group filter-search">
+              <label for="ops-queue-search" class="sr-only">Search queue by supplier, filename, or run ID</label>
+              <input id="ops-queue-search" type="search" placeholder="Filter queue by supplier, filename, or run ID...">
+            </div>
+          </div>
+          <div id="ops-queue-runs" class="ops-queue-wrap table-scroll"></div>
+        </article>
+
+        <article id="ops-bottlenecks-card" class="card">
+          <h3>Cohort Bottlenecks</h3>
+          <p class="card-subtitle">Ranked by onboarding volume &times; wait hours across supplier, operator, engineering, and approval clocks.</p>
+          <div id="ops-bottlenecks-box" class="kv-list"></div>
+          <div id="ops-bottlenecks-table" class="table-scroll"></div>
+        </article>
+      </div>
+
+      <div id="ops-subpanel-metrics" class="ops-subpanel" role="tabpanel" aria-labelledby="ops-subtab-btn-metrics" data-ops-panel="metrics">
         <article class="card">
           <div class="title-with-help">
-            <h2>KPI Metrics &amp; Goodhart Guards</h2>
+            <h3>KPI Metrics &amp; Goodhart Guards</h3>
             <details class="help-disclosure">
               <summary aria-label="About Goodhart Anti-Gaming Guards">?</summary>
               <div class="help-disclosure-body">
@@ -531,89 +574,87 @@
             <span class="muted">Loading Goodhart Guards...</span>
           </div>
         </article>
-        <article id="ops-bottlenecks-card" class="card">
-          <h2>Cohort Bottlenecks</h2>
-          <div id="ops-bottlenecks-box" class="kv-list"></div>
-          <div id="ops-bottlenecks-table" class="table-scroll"></div>
+
+        <article id="ops-watch-retention-card" class="card m8-ops-card">
+          <div class="m8-card-header">
+            <h3>Autonomous Inbox &amp; Retention</h3>
+            <span id="ops-watch-last-sweep" class="m8-pill">Last Watch Sweep: Never</span>
+          </div>
+          <div class="m8-stat-grid">
+            <div class="m8-stat-tile">
+              <span class="m8-stat-label">Quarantine Disk Usage</span>
+              <strong id="ops-quarantine-usage" class="m8-stat-val num-cell">0 files / 0.0 KB</strong>
+            </div>
+            <div class="m8-stat-tile">
+              <span class="m8-stat-label">Last Cleanup Sweep</span>
+              <strong id="ops-last-gc-sweep" class="m8-stat-val">Never</strong>
+            </div>
+            <div class="m8-stat-tile">
+              <span class="m8-stat-label">Watcher Processed</span>
+              <strong id="ops-watch-processed" class="m8-stat-val num-cell">0</strong>
+            </div>
+            <div class="m8-stat-tile">
+              <span class="m8-stat-label">Action-Required Escalations</span>
+              <strong id="ops-watch-escalations" class="m8-stat-val num-cell">0</strong>
+            </div>
+          </div>
+          <div id="ops-watch-recent" class="m8-watch-recent table-scroll">
+            <span class="m8-muted">No autonomous inbox sweeps recorded yet.</span>
+          </div>
         </article>
       </div>
 
-      <article id="ops-watch-retention-card" class="card m8-ops-card">
-        <div class="m8-card-header">
-          <h2>Autonomous Inbox &amp; Retention</h2>
-          <span id="ops-watch-last-sweep" class="m8-pill">Last Watch Sweep: Never</span>
-        </div>
-        <div class="m8-stat-grid">
-          <div class="m8-stat-tile">
-            <span class="m8-stat-label">Quarantine Disk Usage</span>
-            <strong id="ops-quarantine-usage" class="m8-stat-val num-cell">0 files / 0.0 KB</strong>
+      <div id="ops-subpanel-tools" class="ops-subpanel" role="tabpanel" aria-labelledby="ops-subtab-btn-tools" data-ops-panel="tools">
+        <article class="card" id="sku-lineage-card">
+          <div class="card-header-bar">
+            <div>
+              <h3>End-to-End SKU Lineage Lookup</h3>
+              <p class="card-subtitle">Trace any staged SKU from its uploaded source file and line number through Gate 1, Normalise, Gate 2 ACES/PIES fitment, and Publish Snapshot.</p>
+            </div>
+            <button id="btn-lineage-back" type="button" class="btn-ghost-sm hidden">&larr; Back to Findings</button>
           </div>
-          <div class="m8-stat-tile">
-            <span class="m8-stat-label">Last Cleanup Sweep</span>
-            <strong id="ops-last-gc-sweep" class="m8-stat-val">Never</strong>
+          <div class="lineage-form-row">
+            <label for="explain-supplier">Supplier
+              <input id="explain-supplier" type="text" list="explain-supplier-list" value="sup_nexpart_midwest" placeholder="Select or enter supplier">
+              <datalist id="explain-supplier-list">
+                <option value="sup_nexpart_midwest">Midwest Nexpart (Class A)</option>
+                <option value="sup_apex_erp_national">Apex National ERP (Class B)</option>
+                <option value="sup_velocity_custom_api">Velocity Custom API (Class C)</option>
+                <option value="sup_heritage_flatfile">Heritage Flat File (Class D)</option>
+                <option value="sup_independent_garage_xlsx">Garage Spreadsheet (Class E)</option>
+              </datalist>
+              <span id="explain-supplier-hint" class="field-hint">Midwest Nexpart</span>
+            </label>
+            <label for="explain-sku">SKU / Part Number
+              <input id="explain-sku" type="text" placeholder="e.g. BOSCH:SPK4410 (Press /)">
+            </label>
+            <label for="explain-run-id">Run ID (optional)
+              <input id="explain-run-id" type="text" placeholder="Latest run if blank">
+            </label>
+            <button id="btn-explain-sku" type="button" class="btn-primary lineage-submit-btn">Trace SKU Lineage</button>
           </div>
-          <div class="m8-stat-tile">
-            <span class="m8-stat-label">Watcher Processed</span>
-            <strong id="ops-watch-processed" class="m8-stat-val num-cell">0</strong>
+          <div id="explain-status" class="status-box" role="status" aria-live="polite"></div>
+          <div id="explain-result" class="lineage-result">
+            <span class="muted">Enter a supplier and SKU (or click a SKU in Gate 1/2 Findings) to inspect end-to-end lineage.</span>
           </div>
-          <div class="m8-stat-tile">
-            <span class="m8-stat-label">Action-Required Escalations</span>
-            <strong id="ops-watch-escalations" class="m8-stat-val num-cell">0</strong>
-          </div>
-        </div>
-        <div id="ops-watch-recent" class="m8-watch-recent table-scroll">
-          <span class="m8-muted">No autonomous inbox sweeps recorded yet.</span>
-        </div>
-      </article>
+        </article>
 
-      <article class="card" id="sku-lineage-card">
-        <div class="card-header-bar">
-          <div>
-            <h2>End-to-End SKU Lineage Lookup</h2>
-            <p class="card-subtitle">Trace any staged SKU from its uploaded source file and line number through Gate 1, Normalise, Gate 2 ACES/PIES fitment, and Publish Snapshot.</p>
+        <article class="card">
+          <div class="card-header-bar">
+            <div>
+              <h3>Staging Cleanup</h3>
+              <p class="card-subtitle">Prune old staging artifacts while retaining the most recent runs and checkpointing database storage.</p>
+            </div>
           </div>
-          <button id="btn-lineage-back" type="button" class="btn-ghost-sm hidden">&larr; Back to Findings</button>
-        </div>
-        <div class="lineage-form-row">
-          <label for="explain-supplier">Supplier
-            <input id="explain-supplier" type="text" list="explain-supplier-list" value="sup_nexpart_midwest" placeholder="Select or enter supplier ID">
-            <datalist id="explain-supplier-list">
-              <option value="sup_nexpart_midwest">Midwest Nexpart (Class A)</option>
-              <option value="sup_apex_erp_national">Apex National ERP (Class B)</option>
-              <option value="sup_velocity_custom_api">Velocity Custom API (Class C)</option>
-              <option value="sup_heritage_flatfile">Heritage Flat File (Class D)</option>
-              <option value="sup_independent_garage_xlsx">Garage Spreadsheet (Class E)</option>
-            </datalist>
-          </label>
-          <label for="explain-sku">SKU / Part Number
-            <input id="explain-sku" type="text" placeholder="e.g. BOSCH:SPK4410 (Press /)">
-          </label>
-          <label for="explain-run-id">Run ID (optional)
-            <input id="explain-run-id" type="text" placeholder="Latest run if blank">
-          </label>
-          <button id="btn-explain-sku" type="button" class="btn-primary lineage-submit-btn">Trace SKU Lineage</button>
-        </div>
-        <div id="explain-status" class="status-box" role="status" aria-live="polite"></div>
-        <div id="explain-result" class="lineage-result">
-          <span class="muted">Enter a supplier and SKU (or click a SKU in Gate 1/2 Findings) to inspect end-to-end lineage.</span>
-        </div>
-      </article>
-
-      <article class="card">
-        <div class="card-header-bar">
-          <div>
-            <h2>Staging Cleanup</h2>
-            <p class="card-subtitle">Prune old staging artifacts while retaining the most recent runs and checkpointing database storage.</p>
+          <div class="row-inline gc-inline-row">
+            <label for="gc-keep-last">Keep Last Runs
+              <input id="gc-keep-last" type="number" min="0" value="5">
+            </label>
+            <button id="btn-run-gc" type="button" class="btn-secondary">Run Staging Cleanup</button>
           </div>
-        </div>
-        <div class="row-inline gc-inline-row">
-          <label for="gc-keep-last">Keep Last Runs
-            <input id="gc-keep-last" type="number" min="0" value="5">
-          </label>
-          <button id="btn-run-gc" type="button" class="btn-secondary">Run Staging Cleanup</button>
-        </div>
-        <div id="ops-gc-status" class="status-box" role="status" aria-live="polite"></div>
-      </article>
+          <div id="ops-gc-status" class="status-box" role="status" aria-live="polite"></div>
+        </article>
+      </div>
     </section>
   </main>
 

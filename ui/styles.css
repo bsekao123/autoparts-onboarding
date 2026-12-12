@@ -30,6 +30,7 @@
   --err-ink: #991b1b;
   --focus-ring: #0f4c81;
   --surface-subtle: #f8fafc;
+  --input-border: #7c8ea3;
 }
 
 * { box-sizing: border-box; }
@@ -449,7 +450,7 @@ input[type="number"],
 input[type="search"] {
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid var(--brand-border);
+  border: 1px solid var(--input-border);
   border-radius: 6px;
   font-family: inherit;
   font-size: 13px;
@@ -460,7 +461,7 @@ select:hover,
 input[type="text"]:hover,
 input[type="number"]:hover,
 input[type="search"]:hover {
-  border-color: #94a3b8;
+  border-color: var(--brand-ink);
 }
 
 select:disabled,
@@ -562,7 +563,12 @@ input[type="search"]:disabled {
   font-size: 13px;
   font-weight: 600;
 }
-.staged-file-info { word-break: break-word; }
+.staged-file-bar.is-warn {
+  background: var(--warn-surface);
+  border-color: var(--warn-border);
+  color: var(--warn-ink);
+}
+.staged-file-info { word-break: break-word; flex: 1 1 220px; }
 
 .actions {
   display: flex;
@@ -895,9 +901,12 @@ button:disabled {
   color: var(--brand-ink);
   padding: 14px 16px;
   border-top: 1px solid var(--brand-border);
-  font-family: var(--font-sans);
+  font-family: var(--font-sans), system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   font-size: 13px;
   line-height: 1.6;
+  max-width: 78ch;
+  max-height: 460px;
+  overflow-y: auto;
   white-space: pre-wrap;
   word-break: break-word;
   overflow-x: auto;
@@ -1259,6 +1268,68 @@ progress.progress-block::-moz-progress-bar { background-color: var(--action-dang
   font-variant-numeric: tabular-nums;
 }
 .kv-chip span { color: var(--brand-muted); }
+.kv-chip-err {
+  background: var(--err-surface);
+  border-color: var(--err-border);
+  color: var(--err-ink);
+}
+.kv-chip-err span { color: var(--err-ink); }
+
+.kpi-val-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.kpi-target-note {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--brand-muted);
+}
+
+.ops-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--brand-border);
+  padding-bottom: 8px;
+}
+.ops-subtab-btn {
+  background: transparent;
+  color: var(--brand-muted);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ops-subtab-btn:hover {
+  color: var(--brand-ink);
+  background: var(--brand-card);
+  border-color: var(--brand-border);
+}
+.ops-subtab-btn.active {
+  background: var(--brand-ink);
+  color: #ffffff;
+  border-color: var(--brand-ink);
+}
+.ops-subpanel { display: none; }
+.ops-subpanel.active { display: block; }
+.ops-subpanel h3 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--brand-ink);
+}
+.ops-queue-toolbar {
+  margin-top: 8px;
+}
+.map-actor-field {
+  min-width: 240px;
+}
 
 .preflight-summary,
 .receipt-summary {
@@ -1452,7 +1523,11 @@ progress.progress-block::-moz-progress-bar { background-color: var(--action-dang
 }
 
 .m7-remediation-card {
-  border-left: 3px solid var(--ok-border);
+  border-color: var(--brand-border);
+}
+.m7-badge-warn {
+  color: var(--warn-ink);
+  font-weight: 700;
 }
 .remediation-diff-details {
   margin-top: 10px;
@@ -1502,7 +1577,7 @@ progress.progress-block::-moz-progress-bar { background-color: var(--action-dang
   color: var(--warn-ink);
   font-weight: 600;
 }
-.tab-panel[aria-busy="true"] {
+[aria-busy="true"] {
   opacity: 0.72;
   transition: opacity 0.15s ease;
 }

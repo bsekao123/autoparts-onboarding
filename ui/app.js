@@ -119,9 +119,20 @@
     enforce_row_sample_cap: "500-Row Sample Cap Enforced",
   };
 
+  const CONNECTOR_EXPECTED_EXTS = {
+    conn_class_a_nexpart: ["xml"],
+    conn_class_b_erp: ["csv", "tsv", "txt"],
+    conn_class_c_rest_api: ["json"],
+    conn_class_d_legacy_flat: ["txt", "csv", "tsv", "flat"],
+    conn_class_e_spreadsheet: ["xlsx", "xls", "csv"],
+  };
+
+  const VALID_OPS_SUBTABS = ["queue", "metrics", "tools"];
+
   const st = {
     upload: null,
     uploadSupplierId: null,
+    duplicateRunMatch: null,
     quarantineManualOverride: false,
     preflightFile: null,
     runId: null,
@@ -131,10 +142,13 @@
     snapshotId: null,
     sse: null,
     sseAlertActive: false,
+    sseRetryRunId: null,
     selectSeq: 0,
     lastSeq: 0,
     unseen: [],
     allFindings: [],
+    opsQueueRuns: [],
+    activeOpsSubtab: "queue",
     findingsSort: { key: "severity", dir: "asc" },
     knownRuns: [],
     connectors: [],
@@ -269,15 +283,19 @@
     }
   }
 
-  function showGlobalAlert(msg) {
+  function showGlobalAlert(msg, { retryRunId = null } = {}) {
     const box = $("#global-alert");
     if (!box) return;
     $("#global-alert-text").textContent = msg;
+    st.sseRetryRunId = retryRunId || null;
+    $("#btn-retry-alert")?.classList.toggle("hidden", !retryRunId);
     box.classList.remove("hidden");
   }
 
   function clearGlobalAlert() {
     st.sseAlertActive = false;
+    st.sseRetryRunId = null;
+    $("#btn-retry-alert")?.classList.add("hidden");
     $("#global-alert")?.classList.add("hidden");
   }
 
@@ -372,6 +390,7 @@
       if (!cur || cur === prev) inp.value = clean;
     });
     updateStartRunHint();
+    syncRunActionStates();
   }
 
   function getSessionOperator() {
@@ -413,16 +432,70 @@
 
   function handlePresetChange() {
     syncQuarantineToggleDefault(false);
+    updateStagedFileBanner();
+  }
+
+  function fileExtLower(filename) {
+    const m = String(filename || "").toLowerCase().match(/\.([a-z0-9]+)$/);
+    return m ? m[1] : "";
+  }
+
+  function findDuplicateRunForSha(sha256, connectorId) {
+    const sha12 = String(sha256 || "").slice(0, 12).toLowerCase();
+    if (!sha12) return null;
+    const sorted = sortRunsNewestFirst(st.knownRuns || []);
+    return (
+      sorted.find((r) => String(r.run_id || "").toLowerCase().includes(sha12) && r.connector_id === connectorId) ||
+      sorted.find((r) => String(r.run_id || "").toLowerCase().includes(sha12)) ||
+      null
+    );
+  }
+
+  function updateStagedFileBanner() {
     if (!st.upload) return;
     const [selectedSup, selectedConn] = ($("#preset-select")?.value || "").split("|");
     const kb = ((st.upload.byte_size || 0) / 1024).toFixed(1);
-    if ($("#staged-file-info")) {
-      $("#staged-file-info").textContent = `Staged: ${st.upload.filename} (${kb} KB · ${st.upload.detected_format}) · Target: ${friendlySupplier(selectedSup)}`;
+    const bar = $("#staged-file-bar");
+    const info = $("#staged-file-info");
+    const dupBtn = $("#btn-resume-duplicate");
+    const ext = fileExtLower(st.upload.filename);
+    const expectedExts = CONNECTOR_EXPECTED_EXTS[selectedConn] || [];
+    const formatMismatch = Boolean(ext && expectedExts.length && !expectedExts.includes(ext));
+    const supplierChanged = Boolean(st.uploadSupplierId && selectedSup && selectedSup !== st.uploadSupplierId);
+    const dupRun = findDuplicateRunForSha(st.upload.blob_sha256, selectedConn);
+    st.duplicateRunMatch = dupRun;
+
+    if (info) {
+      info.textContent = `Staged: ${st.upload.filename} (${kb} KB · ${st.upload.detected_format}) · Target: ${friendlySupplier(selectedSup)}`;
     }
-    if (st.uploadSupplierId && selectedSup && selectedSup !== st.uploadSupplierId) {
+    if (dupBtn) {
+      if (dupRun) {
+        dupBtn.textContent = `Resume Existing Run (${shortRunSuffix(dupRun.run_id)})`;
+        dupBtn.classList.remove("hidden");
+      } else {
+        dupBtn.classList.add("hidden");
+      }
+    }
+    bar?.classList.toggle("is-warn", formatMismatch || supplierChanged || Boolean(dupRun));
+
+    if (formatMismatch) {
+      setStatus(
+        "#upload-status",
+        `Format mismatch: .${ext} does not match ${friendlyConnector(selectedConn)} (expects ${expectedExts.map((x) => "." + x).join(", ")}). Switch connector class or clear file before running.`,
+        false,
+        true
+      );
+    } else if (supplierChanged) {
       setStatus(
         "#upload-status",
         `Supplier changed to ${friendlySupplier(selectedSup)} (${friendlyConnector(selectedConn)}). Staged file ${st.upload.filename} will run under this new supplier, or click Clear File to upload a different feed.`,
+        false,
+        true
+      );
+    } else if (dupRun) {
+      setStatus(
+        "#upload-status",
+        `Duplicate feed detected (SHA-256 ${st.upload.blob_sha256.slice(0, 12)} matches ${dupRun.run_id}). Click Resume Existing Run or start a fresh run.`,
         false,
         true
       );
@@ -459,7 +532,21 @@
     el.setAttribute("aria-label", `Cohort mapping cache ${mem}, AI calls ${llm}, top blocker ${btl}${desc}. Open Ops Telemetry.`);
   }
 
-  function setTab(name, { updateHash = true } = {}) {
+  function setOpsSubtab(name) {
+    const v = VALID_OPS_SUBTABS.includes(name) ? name : "queue";
+    st.activeOpsSubtab = v;
+    document.querySelectorAll(".ops-subtab-btn").forEach((b) => {
+      const active = b.dataset.opsSubtab === v;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-selected", active ? "true" : "false");
+      b.tabIndex = active ? 0 : -1;
+    });
+    document.querySelectorAll(".ops-subpanel").forEach((p) => {
+      p.classList.toggle("active", p.dataset.opsPanel === v);
+    });
+  }
+
+  function setTab(name, { updateHash = true, moveFocus = false } = {}) {
     const v = VALID_TABS.includes(name) ? name : "upload";
     document.querySelectorAll(".tab-btn").forEach((b) => {
       const active = b.dataset.tab === v;
@@ -467,13 +554,24 @@
       b.setAttribute("aria-selected", active ? "true" : "false");
       b.tabIndex = active ? 0 : -1;
     });
+    let activePanel = null;
     document.querySelectorAll(".tab-panel").forEach((p) => {
-      p.classList.toggle("active", p.dataset.view === v);
+      const match = p.dataset.view === v;
+      p.classList.toggle("active", match);
+      if (match) activePanel = p;
     });
     if (updateHash && window.location.hash !== `#${v}`) {
       window.location.hash = v;
     }
     if (v === "ops") loadOps().catch(() => {});
+    if (moveFocus && activePanel) {
+      const target =
+        activePanel.querySelector("h2:not(.hidden), .empty-run-banner:not(.hidden) strong") || $("#main-content");
+      if (target) {
+        if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+        target.focus({ preventScroll: true });
+      }
+    }
   }
 
   function openConfirmDialog({ title, badge, badgeTone = "is-warn", description, details = [], confirmLabel, confirmClass = "btn-primary" }) {
@@ -517,6 +615,15 @@
       dlg.addEventListener("close", onClose);
       dlg.showModal();
       btnCancel.focus();
+    });
+  }
+
+  function sortRunsNewestFirst(list) {
+    return [...(Array.isArray(list) ? list : [])].sort((a, b) => {
+      const ta = Date.parse(a?.started_at || "") || 0;
+      const tb = Date.parse(b?.started_at || "") || 0;
+      if (tb !== ta) return tb - ta;
+      return String(b?.run_id || "").localeCompare(String(a?.run_id || ""));
     });
   }
 
@@ -576,25 +683,19 @@
       else otherGroup.push(r);
     });
 
-    const sortNewest = (a, b) => {
-      const ta = Date.parse(a?.started_at || "") || 0;
-      const tb = Date.parse(b?.started_at || "") || 0;
-      if (tb !== ta) return tb - ta;
-      return String(b?.run_id || "").localeCompare(String(a?.run_id || ""));
-    };
-    activeGroup.sort(sortNewest);
-    heldGroup.sort(sortNewest);
-    otherGroup.sort(sortNewest);
+    const activeGroupSorted = sortRunsNewestFirst(activeGroup);
+    const heldGroupSorted = sortRunsNewestFirst(heldGroup);
+    const otherGroupSorted = sortRunsNewestFirst(otherGroup);
 
     const parts = [`<option value="">Select a run (${byId.size} available)</option>`];
-    if (activeGroup.length) {
-      parts.push(`<optgroup label="Active (${activeGroup.length})">${activeGroup.map(formatRunSwitcherOption).join("")}</optgroup>`);
+    if (activeGroupSorted.length) {
+      parts.push(`<optgroup label="Active (${activeGroupSorted.length})">${activeGroupSorted.map(formatRunSwitcherOption).join("")}</optgroup>`);
     }
-    if (heldGroup.length) {
-      parts.push(`<optgroup label="Held (${heldGroup.length})">${heldGroup.map(formatRunSwitcherOption).join("")}</optgroup>`);
+    if (heldGroupSorted.length) {
+      parts.push(`<optgroup label="Held (${heldGroupSorted.length})">${heldGroupSorted.map(formatRunSwitcherOption).join("")}</optgroup>`);
     }
-    if (otherGroup.length) {
-      parts.push(`<optgroup label="Completed &amp; Archived (${otherGroup.length})">${otherGroup.map(formatRunSwitcherOption).join("")}</optgroup>`);
+    if (otherGroupSorted.length) {
+      parts.push(`<optgroup label="Completed &amp; Archived (${otherGroupSorted.length})">${otherGroupSorted.map(formatRunSwitcherOption).join("")}</optgroup>`);
     }
     sel.innerHTML = parts.join("");
     sel.value = st.runId || "";
@@ -718,20 +819,32 @@
     const canHold = hasRun && !isTerminal && !isHeld;
     const rollbackOk = Boolean(st.snapshotId && st.receiptData?.rollback_available);
     const canMutate = hasRun && (canPublish || canHold || rollbackOk);
+    const pubActorValid = isValidOperator($("#pub-approved-by")?.value || "");
+    const mapActorValid = isValidOperator($("#map-approved-by")?.value || "");
 
     if ($("#btn-copy-email")) $("#btn-copy-email").disabled = !hasRun;
     if ($("#btn-download-email")) $("#btn-download-email").disabled = !hasRun;
-    if ($("#btn-publish")) $("#btn-publish").disabled = !canPublish;
+    if ($("#btn-publish")) $("#btn-publish").disabled = !(canPublish && pubActorValid);
     const holdBtn = $("#btn-hold");
     if (holdBtn) {
-      holdBtn.disabled = !canHold;
+      holdBtn.disabled = !(canHold && pubActorValid);
       holdBtn.textContent = isHeld ? "Already On Hold" : "Hold Run";
     }
+    if ($("#btn-confirm-maps")) $("#btn-confirm-maps").disabled = !(hasRun && mapActorValid);
     if ($("#btn-download-receipt")) $("#btn-download-receipt").disabled = !hasRun;
-    if ($("#btn-rollback")) $("#btn-rollback").disabled = !rollbackOk;
+    if ($("#btn-rollback")) $("#btn-rollback").disabled = !(rollbackOk && pubActorValid);
     $("#danger-action-strip")?.classList.toggle("is-inactive", !rollbackOk);
     if ($("#pub-approved-by")) $("#pub-approved-by").disabled = !canMutate;
     if ($("#pub-reason")) $("#pub-reason").disabled = !canMutate;
+    const pubHint = $("#publish-actor-hint");
+    if (pubHint) {
+      if (canMutate && !pubActorValid) {
+        pubHint.textContent = 'Enter your operator name above (cannot be "system" or "operator") to enable publish, hold, or rollback actions.';
+        pubHint.classList.remove("hidden");
+      } else {
+        pubHint.classList.add("hidden");
+      }
+    }
   }
 
   async function loadTokensAndHealth() {
@@ -818,8 +931,13 @@
   function clearStagedUpload() {
     st.upload = null;
     st.uploadSupplierId = null;
+    st.duplicateRunMatch = null;
+    st.quarantineManualOverride = false;
+    syncQuarantineToggleDefault(true);
     if ($("#file-input")) $("#file-input").value = "";
     $("#staged-file-bar")?.classList.add("hidden");
+    $("#staged-file-bar")?.classList.remove("is-warn");
+    $("#btn-resume-duplicate")?.classList.add("hidden");
     $("#sheet-picker")?.classList.add("hidden");
     updateStartRunHint();
     setStatus("#upload-status", "");
@@ -841,19 +959,12 @@
       const u = await api("/api/uploads", { method: "POST", body: fd });
       st.upload = u;
       st.uploadSupplierId = supplierId;
-      setStatus(
-        "#upload-status",
-        `Ready to run: ${u.filename} (${u.detected_format}, ${u.detected_encoding}) · SHA-256 ${u.blob_sha256.slice(0, 12)}`
-      );
-      if ($("#staged-file-info")) {
-        const kb = ((u.byte_size || file.size) / 1024).toFixed(1);
-        $("#staged-file-info").textContent = `Staged: ${u.filename} (${kb} KB · ${u.detected_format}) · Target: ${friendlySupplier(supplierId)}`;
-      }
       $("#staged-file-bar")?.classList.remove("hidden");
       $("#xlsx-sheet-select").innerHTML = (u.sheets || [])
         .map((s) => `<option value="${esc(s)}">${esc(s)}</option>`)
         .join("");
       $("#sheet-picker").classList.toggle("hidden", !u.requires_sheet_selection);
+      updateStagedFileBanner();
       updateStartRunHint();
     } catch (e) {
       setStatus("#upload-status", `Upload error: ${e.message}`, true);
@@ -966,14 +1077,15 @@
           document.getElementById("chk-quarantine-rows").checked ? "true" : "false"
         );
         const res = await api("/api/runs", { method: "POST", body: fd });
+        st.quarantineManualOverride = false;
         st.runId = res.run_id;
         persistRunId(res.run_id);
         st.unseen = res.unseen_headers || [];
-        $("#run-summary").textContent = `${res.status}`;
+        $("#run-summary").textContent = `${humanStatus(res.status)}`;
         renderMappingPanel(st.unseen, res.status === "AWAITING_MAPPING_CONFIRMATION");
         populateRunSwitcher();
         connectSSE(res.run_id);
-        setTab("inspector");
+        setTab("inspector", { moveFocus: true });
         await refreshRun(res.run_id).catch(() => {});
       } catch (e) {
         setStatus("#upload-status", `Run start failed: ${e.message}`, true);
@@ -1023,10 +1135,23 @@
       if (ev.seq_num <= st.lastSeq) return;
       st.lastSeq = ev.seq_num;
       setStagePillState(ev.stage, ev.status, ev.status === "started" || ev.status === "awaiting_input");
+      const mob = $("#mobile-stage-summary");
+      if (mob) {
+        const idx = STAGE_META.findIndex(([k]) => k === ev.stage);
+        const stageNum = idx >= 0 ? idx + 1 : 1;
+        const stageName = idx >= 0 ? STAGE_META[idx][1].replace(/^\d+\.\s*/, "") : ev.stage;
+        if (e.type === "mapping_confirmation_required") {
+          mob.className = "mobile-stage-summary is-warn";
+          mob.textContent = "Stage 2/6 · Mapping Required";
+        } else if (ev.status === "started") {
+          mob.className = "mobile-stage-summary is-warn";
+          mob.textContent = `Stage ${stageNum}/6 · ${stageName}...`;
+        }
+      }
       if (e.type === "mapping_confirmation_required") {
         st.unseen = ev.payload?.unseen_headers || st.unseen;
         renderMappingPanel(st.unseen, true);
-        setTab("inspector");
+        setTab("inspector", { moveFocus: true });
       }
       if (["run_completed", "run_failed", "gate_evaluated", "mapping_confirmation_required"].includes(e.type)) {
         refreshRun(runId).catch(() => {});
@@ -1037,7 +1162,12 @@
       if (es.readyState === EventSource.CLOSED) return;
       st.sseAlertActive = true;
       showGlobalAlert("Live pipeline stream interrupted. Refreshing run status from the server...");
-      refreshRun(runId).catch(() => {});
+      refreshRun(runId).catch(() => {
+        showGlobalAlert(
+          "Live pipeline stream lost and status refresh failed. Check server availability or click Retry Refresh.",
+          { retryRunId: runId }
+        );
+      });
     };
     [
       "stage_started",
@@ -1051,7 +1181,7 @@
 
   async function confirmMappings() {
     if (!st.runId) return;
-    const approved_by = validateOperator("#map-approved-by", "#map-status");
+    const approved_by = validateOperator("#map-approved-by", "#map-status", "#map-operator-err");
     if (!approved_by) return;
     const mappings = {};
     const missing = [];
@@ -1336,12 +1466,12 @@
       if (warnBox && warnList) {
         if (!isRolledBack && !isFailed && (warnings.length > 0 || spcBadges.length > 0)) {
           const items = [
-            ...warnings.slice(0, 6).map(
-              (w) =>
-                `<li><code>${esc(w.check_id)}</code> (${esc(w.gate)}): ${esc(w.message)}${
-                  w.total_failure_count > 1 ? ` (${esc(w.total_failure_count)} rows)` : ""
-                }</li>`
-            ),
+            ...warnings.slice(0, 6).map((w) => {
+              const lineStr = w.line_number === 0 || w.line_number == null ? "File-level" : `L${w.line_number}`;
+              return `<li><code>${esc(w.check_id)}</code> (${esc(humanGate(w.gate))} · ${esc(lineStr)}): ${esc(w.message)}${
+                w.total_failure_count > 1 ? ` (${esc(w.total_failure_count)} rows)` : ""
+              }</li>`;
+            }),
             ...spcBadges.slice(0, 4).map(
               (b) =>
                 `<li><strong>SPC:</strong> ${esc(b.label)} (${esc(formatSpcNumber(b.metric_value))} vs ${esc(
@@ -1449,6 +1579,15 @@
       } else if (status === "HELD") {
         mob.className = "mobile-stage-summary is-warn";
         mob.textContent = "Stage 6/6 · On Hold";
+      } else if (status === "RUNNING") {
+        mob.className = "mobile-stage-summary is-warn";
+        mob.textContent = "Pipeline Running...";
+      } else if (status === "AWAITING_MAPPING_CONFIRMATION") {
+        mob.className = "mobile-stage-summary is-warn";
+        mob.textContent = "Stage 2/6 · Mapping Required";
+      } else if (run.verdict === "WARN" || run.verdict === "WARN_APPROVED") {
+        mob.className = "mobile-stage-summary is-warn";
+        mob.textContent = "Stage 6/6 · Review Warnings";
       } else {
         mob.className = "mobile-stage-summary is-ok";
         mob.textContent = "Stage 6/6 · Ready to Publish";
@@ -1476,7 +1615,7 @@
     }
   }
 
-  async function refreshRun(runId) {
+  async function refreshRun(runId, { expectedSeq = null } = {}) {
     const encId = encodeURIComponent(runId);
     const [run, f, mail, receipt] = await Promise.all([
       api(`/api/runs/${encId}`),
@@ -1484,7 +1623,20 @@
       api(`/api/runs/${encId}/one-email`).catch(() => null),
       api(`/api/runs/${encId}/receipt`).catch(() => null),
     ]);
+    if (expectedSeq !== null && expectedSeq !== st.selectSeq) return false;
     if (st.sseAlertActive) clearGlobalAlert();
+
+    const runStatus = String(run.status || "").toUpperCase();
+    let unseenHeaders = [];
+    if (runStatus === "AWAITING_MAPPING_CONFIRMATION") {
+      unseenHeaders =
+        Array.isArray(run.unseen_headers) && run.unseen_headers.length > 0
+          ? run.unseen_headers
+          : st.unseen.length > 0
+          ? st.unseen
+          : await extractUnseenHeadersFromSSE(run.run_id);
+      if (expectedSeq !== null && expectedSeq !== st.selectSeq) return false;
+    }
 
     st.runId = run.run_id;
     st.runData = run;
@@ -1493,15 +1645,8 @@
     st.snapshotId = receipt?.snapshot_id || null;
     st.allFindings = [...(f.gate1_findings || []), ...(f.gate2_findings || [])];
 
-    const runStatus = String(run.status || "").toUpperCase();
     if (runStatus === "AWAITING_MAPPING_CONFIRMATION") {
-      const headers =
-        Array.isArray(run.unseen_headers) && run.unseen_headers.length > 0
-          ? run.unseen_headers
-          : st.unseen.length > 0
-          ? st.unseen
-          : await extractUnseenHeadersFromSSE(run.run_id);
-      st.unseen = headers;
+      st.unseen = unseenHeaders;
       renderMappingPanel(st.unseen, true);
     } else {
       st.unseen = [];
@@ -1510,6 +1655,7 @@
 
     if (run.supplier_id && $("#explain-supplier") && document.activeElement !== $("#explain-supplier")) {
       $("#explain-supplier").value = run.supplier_id;
+      updateExplainSupplierHint();
     }
 
     persistRunId(run.run_id);
@@ -1587,8 +1733,12 @@
     const diffSummary = document.getElementById("remediation-diff-summary");
     const diffTbody = document.getElementById("remediation-diff-tbody");
     if (badgesEl) {
-      badgesEl.textContent =
-        `Auto-Mapped ≥90%: ${autoMappedCount} · Normalised Auto-Fixes: ${normFixCount} · Quarantined Rows: ${quarantinedCount}`;
+      const qHtml =
+        quarantinedCount > 0
+          ? `<span class="m7-badge-warn">Quarantined Rows: ${quarantinedCount}</span>`
+          : `Quarantined Rows: ${quarantinedCount}`;
+      badgesEl.innerHTML =
+        `Auto-Mapped &ge;90%: ${autoMappedCount} &middot; Normalised Auto-Fixes: ${normFixCount} &middot; ${qHtml}`;
     }
     if (summaryEl) {
       const showSummary = autoMappedCount > 0 || normFixCount > 0 || quarantinedCount > 0 || remLog.length > 0;
@@ -1632,6 +1782,7 @@
 
     populateRunSwitcher();
     syncRunActionStates();
+    return true;
   }
 
   async function selectRun(runId, { navigateTo = null } = {}) {
@@ -1653,18 +1804,18 @@
     setStatus("#publish-status", "");
     setFieldError("#pub-approved-by", "#pub-operator-err", "");
     setFieldError("#pub-reason", "#pub-reason-err", "");
+    if (navigateTo) setTab(navigateTo, { moveFocus: true });
     setRunLoadingState(true, runId);
-    $("#tab-inspector")?.setAttribute("aria-busy", "true");
-    $("#tab-publish")?.setAttribute("aria-busy", "true");
+    $("#inspector-content-wrap")?.setAttribute("aria-busy", "true");
+    $("#publish-content-wrap")?.setAttribute("aria-busy", "true");
     const switcher = $("#run-switcher");
     if (switcher) switcher.disabled = true;
     try {
-      await refreshRun(runId);
-      if (reqSeq !== st.selectSeq) return;
+      const applied = await refreshRun(runId, { expectedSeq: reqSeq });
+      if (!applied || reqSeq !== st.selectSeq) return;
       if (String(st.runData?.status || "").toUpperCase() === "RUNNING") {
         connectSSE(runId);
       }
-      if (navigateTo) setTab(navigateTo);
     } catch (e) {
       if (reqSeq !== st.selectSeq) return;
       showGlobalAlert(`Could not load run ${runId}: ${e.message}`);
@@ -1672,8 +1823,8 @@
     } finally {
       if (reqSeq === st.selectSeq) {
         setRunLoadingState(false);
-        $("#tab-inspector")?.removeAttribute("aria-busy");
-        $("#tab-publish")?.removeAttribute("aria-busy");
+        $("#inspector-content-wrap")?.removeAttribute("aria-busy");
+        $("#publish-content-wrap")?.removeAttribute("aria-busy");
         if (switcher) switcher.disabled = false;
       }
     }
@@ -1687,12 +1838,21 @@
     const supId = st.runData?.supplier_id || "";
     const friendly = supId ? friendlySupplier(supId) : "";
     const combinedRaw = `${subjectText}\n${bodyText}`;
-    const hasSlug = Boolean(supId && friendly && friendly !== supId && combinedRaw.includes(supId));
+    const hasSlug = Boolean(
+      (supId && friendly && friendly !== supId && combinedRaw.includes(supId)) ||
+        /\b(?:gate1|gate2)\.[a-z0-9_]+\b/i.test(bodyText)
+    );
     $("#one-email-slug-bar")?.classList.toggle("hidden", !hasSlug);
     const useFriendly = hasSlug && Boolean($("#chk-friendly-email")?.checked);
     if (useFriendly) {
-      subjectText = subjectText.split(supId).join(friendly);
-      bodyText = bodyText.split(supId).join(friendly);
+      if (supId && friendly) {
+        subjectText = subjectText.split(supId).join(friendly);
+        bodyText = bodyText.split(supId).join(friendly);
+      }
+      bodyText = bodyText.replace(/\b(gate1|gate2)\.([a-z0-9_]+)\b/gi, (_, g, rule) => {
+        const prettyRule = rule.replace(/_/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
+        return `${humanGate(g)} — ${prettyRule}`;
+      });
     }
     st.oneEmailCopyText = `Subject: ${subjectText}\n\n${bodyText}`;
     if ($("#one-email-subject")) $("#one-email-subject").textContent = subjectText;
@@ -1794,7 +1954,7 @@
         description:
           "You are about to promote this supplier snapshot into the live AutoParts.com catalog. Review the run summary below before confirming.",
         details: [
-          ["Supplier", `${friendlySupplier(run.supplier_id)} (${run.connector_id || "—"})`],
+          ["Supplier", `${friendlySupplier(run.supplier_id)} (${friendlyConnector(run.connector_id)})`],
           ["Run ID", st.runId],
           ["Gate Verdict", run.verdict || "PENDING"],
           ["Staged / Quarantined SKUs", `${cov.total_skus ?? "—"} staged / ${run.quarantined_count ?? 0} quarantined`],
@@ -1955,15 +2115,57 @@
           .join("");
       };
 
-      kv($("#ops-metrics-box"), [
-        ["Total Onboarding Runs", m.total_runs ?? 0],
-        ["Mapping Memory Hit Rate", `${((m.mapping_memory_hit_rate || 0) * 100).toFixed(1)}%`],
-        ["AI Calls per Onboarding", m.llm_calls_per_onboarding ?? 0],
-        ["First-Pass Defect Catch Rate", `${((m.first_pass_defect_catch_rate || 0) * 100).toFixed(1)}%`],
-        ["Custom Code Ratio", m.custom_code_ratio ?? 0],
-        ["ACES Fitment Coverage", `${m.aces_fitment_coverage_pct ?? 0}%`],
-        ["Published Snapshots", m.published_snapshots ?? 0],
-      ]);
+      const targets = m.kpi_targets || {};
+      const renderKpiRow = (label, displayVal, targetText, ok) => {
+        const badge =
+          ok === null
+            ? ""
+            : `<span class="${ok ? "badge-pass" : "badge-warn"}">${ok ? "On Target" : "Below Target"}</span>`;
+        const tNote = targetText ? `<span class="kpi-target-note">Target ${esc(targetText)}</span>` : "";
+        return `<div><span>${esc(label)}</span><span class="kpi-val-wrap"><strong class="num-cell">${esc(displayVal)}</strong>${tNote}${badge}</span></div>`;
+      };
+      const metricsBox = $("#ops-metrics-box");
+      if (metricsBox) {
+        const memRate = Number(m.mapping_memory_hit_rate || 0);
+        const llmRate = Number(m.llm_calls_per_onboarding || 0);
+        const catchRate = Number(m.first_pass_defect_catch_rate || 0);
+        const customRatio = Number(m.custom_code_ratio || 0);
+        const acesPct = Number(m.aces_fitment_coverage_pct || 0);
+        metricsBox.innerHTML = [
+          renderKpiRow("Total Onboarding Runs", m.total_runs ?? 0, "", null),
+          renderKpiRow(
+            "Mapping Memory Hit Rate",
+            `${(memRate * 100).toFixed(1)}%`,
+            targets.mapping_memory_hit_rate ? "≥ 90%" : "",
+            targets.mapping_memory_hit_rate != null ? memRate >= 0.9 : null
+          ),
+          renderKpiRow(
+            "AI Calls per Onboarding",
+            llmRate,
+            targets.llm_calls_per_onboarding != null ? `= ${targets.llm_calls_per_onboarding}` : "",
+            targets.llm_calls_per_onboarding != null ? llmRate <= Number(targets.llm_calls_per_onboarding) : null
+          ),
+          renderKpiRow(
+            "First-Pass Defect Catch Rate",
+            `${(catchRate * 100).toFixed(1)}%`,
+            targets.first_pass_defect_catch_rate != null ? "100%" : "",
+            targets.first_pass_defect_catch_rate != null ? catchRate >= Number(targets.first_pass_defect_catch_rate) : null
+          ),
+          renderKpiRow(
+            "Custom Code Ratio",
+            customRatio,
+            targets.custom_code_ratio != null ? `= ${targets.custom_code_ratio}` : "",
+            targets.custom_code_ratio != null ? customRatio <= Number(targets.custom_code_ratio) : null
+          ),
+          renderKpiRow(
+            "ACES Fitment Coverage",
+            `${acesPct}%`,
+            targets.aces_fitment_coverage_pct ? `${targets.aces_fitment_coverage_pct}%` : "",
+            targets.aces_fitment_coverage_pct != null ? acesPct >= 95 : null
+          ),
+          renderKpiRow("Published Snapshots", m.published_snapshots ?? 0, "", null),
+        ].join("");
+      }
 
       const gg = m.goodhart_guards || {};
       const ggStatus = gg.overall_status || "ENFORCED";
@@ -2013,46 +2215,27 @@
       st.knownRuns = mergedKnown;
       populateRunSwitcher();
       renderIntakeRecentRuns(heldRuns, activeRuns, recentRuns);
+      if (st.upload) updateStagedFileBanner();
 
       const qBox = $("#ops-queue-box");
       if (qBox) {
+        const wipExceeded = Boolean(q.wip_exceeded);
         qBox.innerHTML = [
-          ["WIP Limit", q.wip_limit ?? 0],
-          ["Active Runs", q.active_count ?? activeRuns.length],
-          ["Held Runs", q.held_count ?? heldRuns.length],
-          ["WIP Utilization", `${q.wip_utilization_pct ?? 0}%`],
-          ["WIP Exceeded", q.wip_exceeded ? "Yes" : "No"],
+          ["WIP Limit", q.wip_limit ?? 0, false],
+          ["Active Runs", q.active_count ?? activeRuns.length, false],
+          ["Held Runs", q.held_count ?? heldRuns.length, false],
+          ["WIP Utilization", `${q.wip_utilization_pct ?? 0}%`, false],
+          ["WIP Exceeded", wipExceeded ? "Yes" : "No", wipExceeded],
         ]
-          .map(([k, v]) => `<div class="kv-chip"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`)
+          .map(
+            ([k, v, isErr]) =>
+              `<div class="kv-chip${isErr ? " kv-chip-err" : ""}"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`
+          )
           .join("");
       }
 
-      const queueRunsEl = $("#ops-queue-runs");
-      const queueCountEl = $("#ops-queue-count");
-      const combinedRuns = [...activeRuns, ...heldRuns];
-      if (queueCountEl) {
-        queueCountEl.textContent = `${combinedRuns.length} ${combinedRuns.length === 1 ? "run" : "runs"}`;
-      }
-      if (queueRunsEl) {
-        queueRunsEl.innerHTML = combinedRuns.length
-          ? `<table class="data-table mobile-stack-table"><thead><tr><th>Run ID</th><th>Supplier</th><th>Input File</th><th>Started</th><th>Status</th><th>Verdict</th><th>Action</th></tr></thead><tbody>${combinedRuns
-              .map((r) => {
-                const vCls = r.verdict === "PASS" ? "badge-pass" : r.verdict === "BLOCK" ? "badge-err" : "badge-warn";
-                return (
-                  `<tr><td data-label="Run ID"><button type="button" class="btn-link-run" data-open-run="${esc(r.run_id)}">${esc(
-                    r.run_id
-                  )}</button></td>` +
-                  `<td data-label="Supplier">${esc(friendlySupplier(r.supplier_id))}</td>` +
-                  `<td data-label="Input File">${esc(r.input_filename || "—")}</td>` +
-                  `<td data-label="Started" class="num-cell">${esc(formatShortTime(r.started_at))}</td>` +
-                  `<td data-label="Status">${esc(humanStatus(r.status))}</td>` +
-                  `<td data-label="Verdict"><span class="${vCls}">${esc(humanVerdict(r.verdict))}</span></td>` +
-                  `<td data-label="Action"><button type="button" class="btn-ghost-sm" data-open-run="${esc(r.run_id)}">Inspect</button></td></tr>`
-                );
-              })
-              .join("")}</tbody></table>`
-          : '<span class="muted">No active or held runs in queue.</span>';
-      }
+      st.opsQueueRuns = sortRunsNewestFirst([...activeRuns, ...heldRuns]);
+      renderOpsQueueRuns();
 
       kv($("#ops-bottlenecks-box"), [
         ["Top Active Bottleneck", topBtl ? `${b.active_bottleneck_id} — ${topBtl.clock_owner}` : b.active_bottleneck_id || "None"],
@@ -2113,7 +2296,7 @@
             ? `<table class="data-table"><thead><tr><th>Connector</th><th>File</th><th>Case</th><th>Status</th><th>Verdict</th></tr></thead><tbody>${evs
                 .map(
                   (ev) =>
-                    `<tr><td><code>${esc(ev.connector_id)}</code></td><td>${esc(ev.filename)}</td><td>${esc(
+                    `<tr><td title="${esc(ev.connector_id)}">${esc(friendlyConnector(ev.connector_id))}</td><td>${esc(ev.filename)}</td><td>${esc(
                       ev.triage_case || "—"
                     )}</td><td>${esc(humanStatus(ev.status))}</td><td>${esc(humanVerdict(ev.verdict))}</td></tr>`
                 )
@@ -2130,6 +2313,46 @@
       }
       throw e;
     }
+  }
+
+  function renderOpsQueueRuns() {
+    const queueRunsEl = $("#ops-queue-runs");
+    const queueCountEl = $("#ops-queue-count");
+    if (!queueRunsEl) return;
+    const all = st.opsQueueRuns || [];
+    const verdictFilter = ($("#ops-queue-verdict")?.value || "ALL").toUpperCase();
+    const query = ($("#ops-queue-search")?.value || "").trim().toLowerCase();
+    const filtered = all.filter((r) => {
+      if (verdictFilter !== "ALL" && String(r.verdict || "").toUpperCase() !== verdictFilter) return false;
+      if (query) {
+        const hay = `${r.run_id || ""} ${r.supplier_id || ""} ${friendlySupplier(r.supplier_id)} ${r.input_filename || ""}`.toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      return true;
+    });
+    if (queueCountEl) {
+      queueCountEl.textContent =
+        filtered.length === all.length
+          ? `${all.length} ${all.length === 1 ? "run" : "runs"}`
+          : `${filtered.length} of ${all.length} runs`;
+    }
+    queueRunsEl.innerHTML = filtered.length
+      ? `<table class="data-table mobile-stack-table"><thead><tr><th>Supplier</th><th>Input File</th><th>Started</th><th>Status</th><th>Verdict</th><th>Action</th></tr></thead><tbody>${filtered
+          .map((r) => {
+            const vCls = r.verdict === "PASS" ? "badge-pass" : r.verdict === "BLOCK" ? "badge-err" : "badge-warn";
+            const suffix = shortRunSuffix(r.run_id);
+            const suffixHtml = suffix ? `<span class="run-suffix-tag" title="${esc(r.run_id)}">${esc(suffix)}</span>` : "";
+            return (
+              `<tr><td data-label="Supplier"><strong>${esc(friendlySupplier(r.supplier_id))}</strong></td>` +
+              `<td data-label="Input File" title="${esc(r.run_id)}"><code>${esc(r.input_filename || r.run_id)}</code>${suffixHtml}</td>` +
+              `<td data-label="Started" class="num-cell">${esc(formatShortTime(r.started_at))}</td>` +
+              `<td data-label="Status">${esc(humanStatus(r.status))}</td>` +
+              `<td data-label="Verdict"><span class="${vCls}">${esc(humanVerdict(r.verdict))}</span></td>` +
+              `<td data-label="Action"><button type="button" class="btn-ghost-sm" data-open-run="${esc(r.run_id)}">Inspect</button></td></tr>`
+            );
+          })
+          .join("")}</tbody></table>`
+      : `<span class="muted">${all.length ? "No runs match the current queue filters." : "No active or held runs in queue."}</span>`;
   }
 
   function renderIntakeRecentRuns(heldRuns, activeRuns, recentRuns) {
@@ -2173,13 +2396,14 @@
           const vCls = r.verdict === "PASS" ? "badge-pass" : r.verdict === "BLOCK" ? "badge-err" : "badge-warn";
           const suffix = shortRunSuffix(r.run_id);
           const suffixHtml = suffix ? `<span class="run-suffix-tag" title="${esc(r.run_id)}">${esc(suffix)}</span>` : "";
+          const actionLabel = TERMINAL_NO_PUBLISH.has(String(r.status || "").toUpperCase()) ? "Inspect" : "Resume";
           return (
             `<tr><td data-label="Supplier"><strong>${esc(friendlySupplier(r.supplier_id))}</strong></td>` +
             `<td data-label="Input File" title="${esc(r.run_id)}"><code>${esc(r.input_filename || r.run_id)}</code>${suffixHtml}</td>` +
             `<td data-label="Started" class="num-cell">${esc(formatShortTime(r.started_at))}</td>` +
             `<td data-label="Status">${esc(humanStatus(r.status || "—"))}</td>` +
             `<td data-label="Verdict"><span class="${vCls}">${esc(humanVerdict(r.verdict))}</span></td>` +
-            `<td data-label="Action"><button type="button" class="btn-ghost-sm" data-open-run="${esc(r.run_id)}">Resume</button></td></tr>`
+            `<td data-label="Action"><button type="button" class="btn-ghost-sm" data-open-run="${esc(r.run_id)}">${actionLabel}</button></td></tr>`
           );
         })
         .join("") +
@@ -2277,11 +2501,11 @@
       </div>
       <div class="lineage-stage">
         <h3>5. Gate 2 (ACES/PIES)</h3>
-        <div>Verdict: <strong>${esc(g2.verdict || "—")}</strong></div>
+        <div>Verdict: <strong>${esc(humanVerdict(g2.verdict))}</strong></div>
         <div>Has Fitment: <strong>${g2.has_fitment ? "Yes" : "No"}</strong> (Run ACES: ${esc(
           g2.run_aces_fitment_coverage_pct ?? 0
         )}%)</div>
-        <div>ACES: <code>${esc(JSON.stringify(g2.aces_fitment || null))}</code></div>
+        <div>ACES Fitment: ${formatAcesFitmentSummary(g2.aces_fitment)}</div>
       </div>
       <div class="lineage-stage">
         <h3>6. Publish Snapshot</h3>
@@ -2331,8 +2555,45 @@
     }
   }
 
+  function formatAcesFitmentSummary(aces) {
+    if (!aces) return '<span class="muted">None — missing vehicle fitment</span>';
+    if (Array.isArray(aces)) {
+      if (!aces.length) return '<span class="muted">None — missing vehicle fitment</span>';
+      return aces
+        .slice(0, 3)
+        .map((a) => esc([a.year || a.aces_year, a.make || a.aces_make, a.model || a.aces_model, a.engine || a.aces_engine].filter(Boolean).join(" ") || JSON.stringify(a)))
+        .join("; ");
+    }
+    if (typeof aces === "object") {
+      const parts = [
+        aces.year || aces.aces_year,
+        aces.make || aces.aces_make,
+        aces.model || aces.aces_model,
+        aces.submodel || aces.aces_submodel,
+        aces.engine || aces.aces_engine,
+      ].filter(Boolean);
+      return parts.length ? `<strong>${esc(parts.join(" "))}</strong>` : '<span class="muted">None — missing vehicle fitment</span>';
+    }
+    return `<strong>${esc(String(aces))}</strong>`;
+  }
+
+  function resolveSupplierInput(raw) {
+    const clean = String(raw || "").trim();
+    if (!clean) return "";
+    if (SUPPLIER_NAMES[clean]) return clean;
+    const match = Object.entries(SUPPLIER_NAMES).find(([, label]) => label.toLowerCase() === clean.toLowerCase());
+    return match ? match[0] : clean;
+  }
+
+  function updateExplainSupplierHint() {
+    const hint = $("#explain-supplier-hint");
+    if (!hint) return;
+    const resolved = resolveSupplierInput($("#explain-supplier")?.value || "");
+    hint.textContent = resolved ? friendlySupplier(resolved) : "Select or enter a supplier";
+  }
+
   async function explainSkuLineage() {
-    const supplier = ($("#explain-supplier")?.value || "").trim();
+    const supplier = resolveSupplierInput($("#explain-supplier")?.value || "");
     const sku = ($("#explain-sku")?.value || "").trim();
     const runId = ($("#explain-run-id")?.value || "").trim();
     if (!supplier || !sku) {
@@ -2394,14 +2655,35 @@
   }
 
   $("#btn-dismiss-alert")?.addEventListener("click", clearGlobalAlert);
+  $("#btn-retry-alert")?.addEventListener("click", async () => {
+    const rid = st.sseRetryRunId || st.runId;
+    if (!rid) {
+      clearGlobalAlert();
+      return;
+    }
+    await withBusy($("#btn-retry-alert"), "Retrying...", async () => {
+      try {
+        await refreshRun(rid);
+        clearGlobalAlert();
+      } catch (_) {
+        showGlobalAlert("Retry failed — server still unreachable. Try again shortly.", { retryRunId: rid });
+      }
+    });
+  });
   $("#header-telemetry")?.addEventListener("click", () => {
-    setTab("ops");
+    setOpsSubtab("queue");
+    setTab("ops", { moveFocus: true });
     setTimeout(() => {
       $("#ops-bottlenecks-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 100);
   });
 
   $("#btn-clear-upload")?.addEventListener("click", clearStagedUpload);
+  $("#btn-resume-duplicate")?.addEventListener("click", () => {
+    if (st.duplicateRunMatch?.run_id) {
+      selectRun(st.duplicateRunMatch.run_id, { navigateTo: "inspector" });
+    }
+  });
   $("#btn-preflight-stage")?.addEventListener("click", () => {
     if (st.preflightFile) handleUpload(st.preflightFile);
   });
@@ -2411,20 +2693,39 @@
     else resetActiveRunContext();
   });
 
+  function checkOperatorInline(inputSel, errSel, rawVal) {
+    const v = String(rawVal || "").trim();
+    if (v && RESERVED_ACTORS.has(v.toLowerCase())) {
+      setFieldError(inputSel, errSel, 'Reserved name — enter your own name (e.g. jane.doe).');
+      return false;
+    }
+    setFieldError(inputSel, errSel, "");
+    return isValidOperator(v);
+  }
+
   $("#intake-operator-name")?.addEventListener("input", (e) => {
-    setFieldError("#intake-operator-name", "#intake-operator-err", "");
     const v = e.target.value.trim();
-    if (isValidOperator(v)) rememberOperator(v, "#intake-operator-name");
-    else updateStartRunHint();
+    if (checkOperatorInline("#intake-operator-name", "#intake-operator-err", v)) {
+      rememberOperator(v, "#intake-operator-name");
+    } else {
+      updateStartRunHint();
+    }
   });
   $("#map-approved-by")?.addEventListener("input", (e) => {
     const v = e.target.value.trim();
-    if (isValidOperator(v)) rememberOperator(v, "#map-approved-by");
+    if (checkOperatorInline("#map-approved-by", "#map-operator-err", v)) {
+      rememberOperator(v, "#map-approved-by");
+    } else {
+      syncRunActionStates();
+    }
   });
   $("#pub-approved-by")?.addEventListener("input", (e) => {
-    setFieldError("#pub-approved-by", "#pub-operator-err", "");
     const v = e.target.value.trim();
-    if (isValidOperator(v)) rememberOperator(v, "#pub-approved-by");
+    if (checkOperatorInline("#pub-approved-by", "#pub-operator-err", v)) {
+      rememberOperator(v, "#pub-approved-by");
+    } else {
+      syncRunActionStates();
+    }
   });
   $("#pub-reason")?.addEventListener("input", () => setFieldError("#pub-reason", "#pub-reason-err", ""));
   $("#chk-friendly-email")?.addEventListener("change", renderOneEmailBox);
@@ -2463,22 +2764,29 @@
     const ctx = st.lineageContext;
     closeLineageDrawer({ restoreFocus: false });
     if (!ctx) return;
-    if ($("#explain-supplier")) $("#explain-supplier").value = ctx.supplier;
+    if ($("#explain-supplier")) {
+      $("#explain-supplier").value = ctx.supplier;
+      updateExplainSupplierHint();
+    }
     if ($("#explain-sku")) $("#explain-sku").value = ctx.sku;
     if ($("#explain-run-id")) $("#explain-run-id").value = ctx.runId || "";
     $("#btn-lineage-back")?.classList.remove("hidden");
-    setTab("ops");
+    setOpsSubtab("tools");
+    setTab("ops", { moveFocus: true });
     explainSkuLineage().then(() => {
       $("#sku-lineage-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
   });
 
   // Navigation CTAs
-  $("#btn-empty-go-intake")?.addEventListener("click", () => setTab("upload"));
-  $("#btn-empty-go-queue")?.addEventListener("click", () => setTab("ops"));
-  $("#btn-pub-go-intake")?.addEventListener("click", () => setTab("upload"));
-  $("#btn-pub-go-inspector")?.addEventListener("click", () => setTab("inspector"));
-  $("#btn-pub-review-inspector")?.addEventListener("click", () => setTab("inspector"));
+  $("#btn-empty-go-intake")?.addEventListener("click", () => setTab("upload", { moveFocus: true }));
+  $("#btn-empty-go-queue")?.addEventListener("click", () => {
+    setOpsSubtab("queue");
+    setTab("ops", { moveFocus: true });
+  });
+  $("#btn-pub-go-intake")?.addEventListener("click", () => setTab("upload", { moveFocus: true }));
+  $("#btn-pub-go-inspector")?.addEventListener("click", () => setTab("inspector", { moveFocus: true }));
+  $("#btn-pub-review-inspector")?.addEventListener("click", () => setTab("inspector", { moveFocus: true }));
   $("#btn-pub-copy-email")?.addEventListener("click", async () => {
     const btn = $("#btn-pub-copy-email");
     await copyOneEmail();
@@ -2509,16 +2817,16 @@
     if ($("#filter-gate")) $("#filter-gate").value = "ALL";
     if ($("#findings-search")) $("#findings-search").value = "";
     renderFindingsTable();
-    setTab("inspector");
+    setTab("inspector", { moveFocus: true });
     setTimeout(() => {
       $("#findings-table")?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 80);
   });
-  $("#btn-hero-to-publish")?.addEventListener("click", () => setTab("publish"));
-  $("#btn-hero-to-hold")?.addEventListener("click", () => setTab("publish"));
+  $("#btn-hero-to-publish")?.addEventListener("click", () => setTab("publish", { moveFocus: true }));
+  $("#btn-hero-to-hold")?.addEventListener("click", () => setTab("publish", { moveFocus: true }));
   $("#btn-lineage-back")?.addEventListener("click", () => {
     $("#btn-lineage-back")?.classList.add("hidden");
-    setTab("inspector");
+    setTab("inspector", { moveFocus: true });
   });
 
   // Findings filters
@@ -2556,13 +2864,35 @@
     });
   });
 
+  // Ops Telemetry sub-tabs + queue filters + supplier hint
+  const opsSubtabBtns = Array.from(document.querySelectorAll(".ops-subtab-btn"));
+  opsSubtabBtns.forEach((b, idx) => {
+    b.addEventListener("click", () => setOpsSubtab(b.dataset.opsSubtab));
+    b.addEventListener("keydown", (e) => {
+      let nextIdx = null;
+      if (e.key === "ArrowRight") nextIdx = (idx + 1) % opsSubtabBtns.length;
+      else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + opsSubtabBtns.length) % opsSubtabBtns.length;
+      if (nextIdx !== null) {
+        e.preventDefault();
+        opsSubtabBtns[nextIdx].focus();
+        setOpsSubtab(opsSubtabBtns[nextIdx].dataset.opsSubtab);
+      }
+    });
+  });
+  $("#ops-queue-verdict")?.addEventListener("change", renderOpsQueueRuns);
+  $("#ops-queue-search")?.addEventListener("input", renderOpsQueueRuns);
+  $("#explain-supplier")?.addEventListener("input", updateExplainSupplierHint);
+
   // Recent & Held Runs quick-resume on Intake
   $("#intake-recent-runs-list")?.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-open-run]");
     if (!btn) return;
     selectRun(btn.dataset.openRun, { navigateTo: "inspector" });
   });
-  $("#btn-intake-view-queue")?.addEventListener("click", () => setTab("ops"));
+  $("#btn-intake-view-queue")?.addEventListener("click", () => {
+    setOpsSubtab("queue");
+    setTab("ops", { moveFocus: true });
+  });
 
   // Clickable WIP Queue rows
   $("#ops-queue-runs")?.addEventListener("click", (e) => {
@@ -2687,11 +3017,18 @@
           searchEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
         }
       } else if (activeTab === "ops") {
-        const skuEl = $("#explain-sku");
-        if (skuEl) {
+        if (st.activeOpsSubtab === "queue" && $("#ops-queue-search")) {
           e.preventDefault();
-          skuEl.focus();
-          skuEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          $("#ops-queue-search").focus();
+          $("#ops-queue-search").scrollIntoView({ behavior: "smooth", block: "nearest" });
+        } else {
+          setOpsSubtab("tools");
+          const skuEl = $("#explain-sku");
+          if (skuEl) {
+            e.preventDefault();
+            skuEl.focus();
+            skuEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
         }
       }
       return;
@@ -2717,6 +3054,7 @@
   resetAllStagePills();
   restoreSessionOperator();
   syncQuarantineToggleDefault(true);
+  updateExplainSupplierHint();
   updateStartRunHint();
   syncRunActionStates();
 
